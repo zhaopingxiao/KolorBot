@@ -10,7 +10,7 @@
 >
 > 代码基线：当前 `origin/main`（具体提交见 `git log`）
 >
-> 当前状态：`pnpm build` / `pnpm test` 全部通过（134 个测试），单对话 + 话题驱动；Windows 单文件 release 已更新。
+> 当前状态：`pnpm build` / `pnpm test` 全部通过（132 个测试），单对话 + 话题驱动；Windows 单文件 release 已更新。
 
 ## 1. 这个项目是什么
 
@@ -235,7 +235,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 当前 release：
   - 版本 0.4.0
   - 大小 136,376,832 bytes
-  - SHA256 `B8DA7DF2EE65B3CF841ACC920688F9926227C17AB95375E6C465B08CE18A832C`
+  - SHA256 `F66665A41F814C5BFE4989342BC3336E92C2571218CAEE934259860A323E5EFC`
 - 运行中的 `KolorBotMain.exe` 会锁住输出文件；打包前先关闭旧进程，或先改名旧 exe 再构建。
 - 未显式指定端口时，CLI、release 和 `restart.cmd` 都按 **3399 → 3420 → 随机** 选择；显式 `--port` / `KOLOR_WEB_PORT` 不回退。
 
@@ -271,7 +271,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - `KOLOR_FRAME_ROOT` 可改 agent 的 workspace 根目录。
 - AI.md、daily/ 旧日记、topic/ 新记忆文件都是普通 Markdown，可直接编辑/备份。
 - 2026-11-17 起默认数据目录从 `~/.kolor` 改为 `~/.kolorbot`；现有数据已迁移，旧目录备份在 `C:\Users\jiayi\.kolor.backup-20261117-190135`。应用不再读取旧目录。
-- 2026-11-28 起 `workspace/` 改名为 `agent/`；`assets/`、`projects/` 等移入 `agent/workspace/`，`topic/`、`AI.md`、`conversation.db` 留在 `agent/`。`~/.kolorbot/skills` 是 Kolorbot Skill，不会被迁移。
+- 2026-11-28 起 `workspace/` 改名为 `agent/`；`assets/`、`projects/` 等移入 `agent/workspace/`，`topic/`、`AI.md`、`conversation.db` 留在 `agent/`。`~/.kolorbot/skills` 是 Kolorbot Skill，不会被迁移。代码不再做自动目录迁移；以后只改读取路径。
 - 用户曾手动清空数据：数据库缺数据、话题 404、记忆为空都不是 bug。
 
 ## 5. HTTP API 概览
@@ -330,12 +330,12 @@ npm run web       # 默认尝试 3399 -> 3420 -> 随机
 当前测试：
 
 ```text
-pnpm test  ✅ 134/134
+pnpm test  ✅ 132/132
   kolorbot-agent-loop 61
   kolorbot-conversation 5
   kolorbot-skills     14
   kolorbot-memory     11
-  kolorbot-web        43
+  kolorbot-web        41
 ```
 
 UI 没有自动化浏览器测试。改 `public/app.js` 后至少手测：发送/流式、话题切换、刷新重连、取消、滚动、Markdown、agent 卡片、指令补全、设定页。
@@ -361,7 +361,7 @@ UI 没有自动化浏览器测试。改 `public/app.js` 后至少手测：发送
 17. **`--host 0.0.0.0` 会暴露无鉴权 UI**。
 18. **静态资源必须进 `STATIC_FILES`**；只放 public 不会自动可访问。
 19. **打包前关掉运行中的 exe**，否则 copyfile EBUSY。
-20. **测试数不要写回旧值**：当前 134（conversation 5；memory 11；agent-loop 61；web 43）。
+20. **测试数不要写回旧值**：当前 132（conversation 5；memory 11；agent-loop 61；web 41）。
 
 ## 8. 已知限制 / 可以继续做
 
@@ -403,7 +403,7 @@ pnpm test
 - 新记忆文件：agent/topic/<slug>/main.md 关键记忆 + <YYYY-MM-DD-HH-mm>.md 每日记录；write_topic_note 只在整理任务启用。
 - 默认端口：3399 → 3420 → 随机；显式 --port / KOLOR_WEB_PORT 不回退。
 - Electron 桌面端已删除，暂停使用。
-- 测试 134/134；release SHA256 B8DA7DF2EE65B3CF841ACC920688F9926227C17AB95375E6C465B08CE18A832C。
+- 测试 132/132；release SHA256 F66665A41F814C5BFE4989342BC3336E92C2571218CAEE934259860A323E5EFC。
 - 代码已推送到 https://github.com/zhaopingxiao/KolorBot.git。
 ```
 
