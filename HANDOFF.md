@@ -235,7 +235,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 当前 release：
   - 版本 0.4.0
   - 大小 136,376,832 bytes
-  - SHA256 `FDD10F008CAE58959FE4F42082EFB0F1C11F4D27191E70A4F47DA78F7D75E49D`
+  - SHA256 `B8DA7DF2EE65B3CF841ACC920688F9926227C17AB95375E6C465B08CE18A832C`
 - 运行中的 `KolorBotMain.exe` 会锁住输出文件；打包前先关闭旧进程，或先改名旧 exe 再构建。
 - 未显式指定端口时，CLI、release 和 `restart.cmd` 都按 **3399 → 3420 → 随机** 选择；显式 `--port` / `KOLOR_WEB_PORT` 不回退。
 
@@ -271,7 +271,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - `KOLOR_FRAME_ROOT` 可改 agent 的 workspace 根目录。
 - AI.md、daily/ 旧日记、topic/ 新记忆文件都是普通 Markdown，可直接编辑/备份。
 - 2026-11-17 起默认数据目录从 `~/.kolor` 改为 `~/.kolorbot`；现有数据已迁移，旧目录备份在 `C:\Users\jiayi\.kolor.backup-20261117-190135`。应用不再读取旧目录。
-- 2026-11-28 起 `workspace/` 改名为 `agent/`；`assets/`、`projects/` 等移入 `agent/workspace/`，`skills/`、`topic/`、`AI.md`、`conversation.db` 留在 `agent/`，启动时自动迁移旧布局。
+- 2026-11-28 起 `workspace/` 改名为 `agent/`；`assets/`、`projects/` 等移入 `agent/workspace/`，`topic/`、`AI.md`、`conversation.db` 留在 `agent/`。`~/.kolorbot/skills` 是 Kolorbot Skill，不会被迁移。
 - 用户曾手动清空数据：数据库缺数据、话题 404、记忆为空都不是 bug。
 
 ## 5. HTTP API 概览
@@ -403,7 +403,7 @@ pnpm test
 - 新记忆文件：agent/topic/<slug>/main.md 关键记忆 + <YYYY-MM-DD-HH-mm>.md 每日记录；write_topic_note 只在整理任务启用。
 - 默认端口：3399 → 3420 → 随机；显式 --port / KOLOR_WEB_PORT 不回退。
 - Electron 桌面端已删除，暂停使用。
-- 测试 134/134；release SHA256 FDD10F008CAE58959FE4F42082EFB0F1C11F4D27191E70A4F47DA78F7D75E49D。
+- 测试 134/134；release SHA256 B8DA7DF2EE65B3CF841ACC920688F9926227C17AB95375E6C465B08CE18A832C。
 - 代码已推送到 https://github.com/zhaopingxiao/KolorBot.git。
 ```
 

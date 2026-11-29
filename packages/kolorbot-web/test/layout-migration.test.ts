@@ -30,15 +30,15 @@ test('moves workspace, skills and conversation database into agent', (t) => {
   const target = join(home, 'agent');
   const result = migrateLegacyLayout(home, target, join(target, 'workspace'), join(target, 'conversation.db'));
 
-  assert.equal(result.moved.length, 5);
+  assert.equal(result.moved.length, 4);
   assert.equal(existsSync(join(home, 'workspace')), false);
-  assert.equal(existsSync(join(home, 'skills')), false);
+  assert.equal(existsSync(join(home, 'skills')), true);
   assert.equal(existsSync(join(home, 'conversation.db')), false);
   assert.equal(readFileSync(join(target, 'AI.md'), 'utf8'), '# Test\n');
   assert.equal(readFileSync(join(target, 'topic', 'greeting', 'main.md'), 'utf8'), 'memory\n');
   assert.equal(readFileSync(join(target, 'workspace', 'assets', 'a.png'), 'utf8'), 'png');
   assert.equal(readFileSync(join(target, 'workspace', 'projects', 'demo', 'README.md'), 'utf8'), 'demo\n');
-  assert.equal(readFileSync(join(target, 'skills', 'demo', 'SKILL.md'), 'utf8'), '# Demo\n');
+  assert.equal(readFileSync(join(home, 'skills', 'demo', 'SKILL.md'), 'utf8'), '# Demo\n');
   assert.equal(readFileSync(join(target, 'conversation.db'), 'utf8'), 'db');
   assert.equal(readFileSync(join(target, 'conversation.db-wal'), 'utf8'), 'wal');
   assert.equal(readFileSync(join(target, 'conversation.db-shm'), 'utf8'), 'shm');

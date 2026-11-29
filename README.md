@@ -160,7 +160,7 @@ npm run web -- --host 0.0.0.0
 
 > 2026-11-17 起默认数据目录改为 `~/.kolorbot`。当前机器的旧目录 `~/.kolor` 已迁移，备份在 `C:\Users\jiayi\.kolor.backup-20261117-190135`；应用不再读取旧目录。
 >
-> 2026-11-28 起 workspace 改名为 `agent/`；`assets/`、`projects/` 等文件移入 `agent/workspace/`，`skills/`、`topic/`、`AI.md`、`conversation.db` 留在 `agent/`。启动时会自动迁移旧布局。
+> 2026-11-28 起 workspace 改名为 `agent/`；`assets/`、`projects/` 等文件移入 `agent/workspace/`，`topic/`、`AI.md`、`conversation.db` 留在 `agent/`。`~/.kolorbot/skills` 是 Kolorbot Skill，不会被迁移；`agent/skills` 是 Agent Skill。
 
 ### 如何运行 TypeScript
 
@@ -257,7 +257,7 @@ mcpServers: [
 
 工具名会变成 `mcp__<server>__<tool>`（例如 `calc` → `mcp__calc__add`）。单个服务器连不上不会让 agent 启动失败：`agent.mcpServers` 记录 `ok: false` 和原因，同时发出 `mcp/error` 事件。
 
-KolorFrame 不是 MCP，也不额外启动进程：`KolorAgent` 默认把 `read_file`、`write_file`、`list_files`、`bash`、`skills` 注册成本地工具，工作区由 `kolorFrame.root` 指定（Web 默认 `~/.kolorbot/agent`）。传 `kolorFrame: false` 可以关闭。
+KolorFrame 不是 MCP，也不额外启动进程：`KolorAgent` 默认把 `read_file`、`write_file`、`list_files`、`bash`、`skills` 注册成本地工具，工作区由 `kolorFrame.root` 指定（Web 默认 `~/.kolorbot/agent/workspace`）。传 `kolorFrame: false` 可以关闭。
 
 ### 在 skill 里声明 MCP
 

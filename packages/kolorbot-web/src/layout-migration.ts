@@ -11,12 +11,14 @@ export interface LayoutMigrationResult {
  *
  * Old layout:
  *   <home>/workspace/AI.md, topic/, daily/
- *   <home>/skills/
  *   <home>/conversation.db
  *
  * New layout:
- *   <home>/agent/{AI.md,topic,daily,skills,conversation.db}
+ *   <home>/agent/{AI.md,topic,daily,conversation.db}
  *   <home>/agent/workspace/{assets,projects,...}
+ *
+ * `<home>/skills` is deliberately NOT migrated: it is now the Kolorbot Skill
+ * area and belongs to the user.
  *
  * Migration only runs for the default `agent` root. Custom
  * KOLOR_FRAME_ROOT / KOLOR_CONVERSATION_DB paths are never touched.
@@ -40,18 +42,6 @@ export function migrateLegacyLayout(
       moved.push(`${legacyRoot} -> ${targetRoot}`);
     } else {
       mergeMissing(legacyRoot, targetRoot, moved, skipped);
-    }
-  }
-
-  const legacySkills = join(home, 'skills');
-  const targetSkills = join(agentRoot, 'skills');
-  if (existsSync(legacySkills)) {
-    if (!existsSync(targetSkills)) {
-      mkdirSync(agentRoot, { recursive: true });
-      renameSync(legacySkills, targetSkills);
-      moved.push(`${legacySkills} -> ${targetSkills}`);
-    } else {
-      mergeMissing(legacySkills, targetSkills, moved, skipped);
     }
   }
 
