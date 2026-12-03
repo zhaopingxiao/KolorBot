@@ -56,12 +56,10 @@ test('builds topic memory and last-message blocks', () => {
     persona: '温柔',
     topicName: 'Remotion',
     topicContent: '项目在 workspace/remotion-project',
-    recordName: '2026-11-18-21-32.md',
-    recordContent: '最后一次记录：时间轴已经改完。',
   });
   assert.match(memory, /^<system-memory>/);
-  assert.ok(memory.indexOf('## Topic: Remotion') < memory.indexOf('## Latest record'));
-  assert.match(memory, /## Latest record \(2026-11-18-21-32\.md\)/);
+  assert.ok(memory.indexOf('## AI self (AI.md)') < memory.indexOf('## Topic: Remotion'));
+  assert.equal(memory.includes('Latest record'), false);
   const last = formatLastMessageBlock([
     { role: 'user', content: '上一句' },
     { role: 'assistant', content: '上一答' },
@@ -82,9 +80,9 @@ test('topic diary trigger carries the new layout and topic file instruction', ()
     },
   ]);
   assert.match(message, /## Remotion/);
-  assert.match(message, /topic\/<slug>\/<YYYY-MM-DD-HH-mm>\.md/);
-  assert.match(message, /read_topic_memory/);
-  assert.match(message, /every organization must also pass main/i);
+  assert.match(message, /memory\/segment\/<YYYY-MM-DD-HH-mm>\.md/);
+  assert.match(message, /get-topic-do/);
+  assert.match(message, /topics must include the primary topic/i);
   assert.match(message, /write_topic_note/);
   assert.match(message, /last message completion time/);
   assert.equal(message.includes('### 19:00'), false);

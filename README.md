@@ -1,4 +1,4 @@
-﻿# KolorBot
+# KolorBot
 
 <img src="packages/kolorbot-web/public/logo.png" width="76" alt="KolorBot logo" />
 
@@ -18,7 +18,7 @@ KolorBot 是一个 Node.js 智能体（agent）运行时，带本地 Web 聊天�
 
 **话题规则**：每条用户消息都会先经过一次轻量话题判定（continue / switch / new）。切换话题时 UI 插入话题分割线，模型上下文从空开始，并在第一条消息里注入：
 
-- `<system-memory>`：AI.md + `agent/topic/<slug>/main.md` 关键记忆 + 最新一条时间戳记录；
+- `<system-memory>`：AI.md + `agent/memory/<slug>.md` 话题主文件；
 - `<system-last-message>`：上一个话题最后 10 条 user/assistant 文本。
 
 同一话题后续消息不重复注入，只有 AI.md 变更时才重新发送。定时任务功能已暂时移除。
@@ -136,7 +136,7 @@ npm run web -- --host 0.0.0.0
 - 聊天：流式输出、工具调用卡片（**默认折叠**，点开看参数 / 结果 / 状态）、停止按钮、思考时的三个点。运行中继续输入并按 Enter 会先排队，等这一轮结束后自动发出。每次工具调用前后的文字各自成段；AI 回复**边出边渲染 Markdown**。
 - 断线不丢回答：一轮对话在服务端跑，关闭标签页、刷新、切网都只是断开镜像；回来时从服务端缓冲回放整轮。同一时间只允许一轮，重复发送返回 409。
 - 跟随滚动：只有离消息列表底部**一行字以内**时才自动拉到底；往上翻读历史时不会被拽走。
-- 内置工具：`read_file` / `write_file` / `list_files` / `bash` / `read_bash_output` / `stop_bash` / `skills` / `read_image` 由 agent-loop 直接注册；话题记忆另有 `list_topics` / `read_today_memory` / `read_topic_memory` / `read_diary` / `write_diary` / `write_topic`。额外 MCP 只能写在技能目录的 `kolor.json` 里。
+- 内置工具：`read_file` / `write_file` / `list_files` / `bash` / `read_bash_output` / `stop_bash` / `skills` / `read_image` 由 agent-loop 直接注册；话题记忆另有 `get-topic-list` / `get-day-do` / `get-topic-do` / `write_topic_note` / `write_topic`。额外 MCP 只能写在技能目录的 `kolor.json` 里。
 
 | 环境变量 | 默认值 | 作用 |
 | --- | --- | --- |
@@ -160,7 +160,7 @@ npm run web -- --host 0.0.0.0
 
 > 2026-11-17 起默认数据目录改为 `~/.kolorbot`。当前机器的旧目录 `~/.kolor` 已迁移，备份在 `C:\Users\jiayi\.kolor.backup-20261117-190135`；应用不再读取旧目录。
 >
-> 2026-11-28 起 workspace 改名为 `agent/`；`assets/`、`projects/` 等文件移入 `agent/workspace/`，`topic/`、`AI.md`、`conversation.db` 留在 `agent/`。`~/.kolorbot/skills` 是 Kolorbot Skill，不会被迁移；`agent/skills` 是 Agent Skill。代码不再做自动目录迁移；以后改目录只改代码读取路径，旧版本用户的数据需自行迁移。
+> 2026-11-28 起 workspace 改名为 `agent/`；`assets/`、`projects/` 等文件移入 `agent/workspace/`，`memory/`、`AI.md`、`conversation.db` 留在 `agent/`。`~/.kolorbot/skills` 是 Kolorbot Skill，不会被迁移；`agent/skills` 是 Agent Skill。代码不再做自动目录迁移；以后改目录只改代码读取路径，旧版本用户的数据需自行迁移。
 
 ### 如何运行 TypeScript
 
@@ -409,7 +409,7 @@ async function generate(input, context) {
 
 ![记忆](docs/memory.png)
 
-agent 卡片的「⋯」→「设定」页面只显示 AI.md。记忆按当前话题注入：
+agent 卡片的「⋯」→「设定」页面只显示 AI.md。新 segment 的记忆按主要话题注入：
 
 ```text
 <system-memory>
@@ -419,18 +419,14 @@ agent 卡片的「⋯」→「设定」页面只显示 AI.md。记忆按当前�
 
 ## Topic: 工作区 Remotion 环境
 
-（agent/topic/remotion/main.md 的内容）
-
-## Latest record (2026-11-18-21-32.md)
-
-（该话题最新一条时间戳记录）
+（agent/memory/remotion-video.md 的内容）
 </system-memory>
 ```
 
 注入规则：
 
-- 新话题第一条必发；
-- 同一话题内只有 **AI.md 变化**才重发；话题记忆文件变化不会重发；
+- 新 segment 第一条必发；
+- 同一 segment 内只有 **AI.md 变化**才重发；话题记忆文件变化不会重发；
 - 话题文件不存在时省略该段；AI.md 超过 1 MiB 会截断并标记。
 
 ### 设定（AI.md）
@@ -452,27 +448,29 @@ agent 卡片的「⋯」→「设定」页面只显示 AI.md。记忆按当前�
 
 ### 话题记忆整理
 
-切换话题时自动整理上一个话题：
+切换话题时自动整理上一个 segment：
 
 1. 上一段 segment 关闭后，服务端把这段对话记录整理成 transcript，交给一个**全新的整理 Agent**（新的临时 agent id、`context = []`，不复用当前对话 Agent）。
-2. 该 Agent 只拿到这段 transcript、整理规则和写作工具；先读 `main.md`，再通过 `write_topic_note` 写当前话题的**每日记录**，同时更新 `main.md` 关键记忆。
-3. 如果同一话题跨了本地日期，第二天第一条消息会强制新开 segment，所以上一天会先被整理，不会因为话题没变而漏掉。
-4. 记录路径：`agent/topic/<slug>/<YYYY-MM-DD-HH-mm>.md`；关键记忆仍在同一目录的 `main.md`。
+2. 该 Agent 只拿到这段 transcript、整理规则和写作工具；先读主要话题的 `memory/<slug>.md` 和最近 segment 文件，再通过 `write_topic_note` 写 segment 记录，并更新所有涉及话题的 `memory/<slug>.md`。
+3. 整理 Agent 判断 transcript 是否涉及其他话题；涉及则在 `topics` 参数里带上这些话题，segment 的 conversation 元数据会记录全部话题，**主要话题保持不变**，Web 分割线和 `get-topic-list` 仍只显示主要话题。
+4. 记录路径：`agent/memory/segment/<YYYY-MM-DD-HH-mm>.md`。
 5. 文件名时间是**该 segment 最后一条消息的完成时间**，不是整理时间；跨天时以最后一条消息所在日期为准。
 6. 记录内容是“做了什么、结果、进展”的正文，不写关键事实，不写 `# 日期`、`## 话题` 或 `### HH:mm`。
 7. 同一话题有多个片段记录时，读取/展示会用 `---` 和 `### 片段 N · HH:mm` 分隔。
 8. 整理任务不占用主对话、不阻塞新话题消息；整理 Agent 的上下文在任务结束后丢弃。
-9. 旧的 `agent/daily` 日记格式不再由整理任务写入；`write_diary` 只保留为旧工具兼容。
+9. 旧 `agent/daily` 日记格式不再由整理任务写入。
 
 ### 整理工具
 
-- `write_topic_note({ content, main })`：把当前话题的**每日记录**写入 `agent/topic/<slug>/<timestamp>.md`，并把 `main` 写入 `main.md` 关键记忆；正文直接写入，不加标题/时间。
-- `write_topic({ content })`：创建/替换当前话题的**关键记忆** `agent/topic/<slug>/main.md`。
-- `read_today_memory({ date? })`：扫描 `agent/topic/<slug>/` 下所有话题的 `YYYY-MM-DD-HH-mm.md`，按时间排序返回；每条前带 `--------<slug>-HH-mm--------` 分隔线。
-- `read_topic_memory({ slug })`：读取指定话题的 `main.md` 和最新一条时间戳记录，格式与 `<system-memory>` 的 Topic / Latest record 段一致。
-- `read_diary` / `write_diary` 是旧格式兼容工具；新的自动整理只使用 `write_topic_note`。
+- `get-day-do({ date? })`：读取当天所有 `agent/memory/segment/*.md` 的内容，按时间排序返回。
+- `get-topic-do({ slug })`：读取指定话题的 `agent/memory/<slug>.md`，以及离今天最近的 10 个涉及该话题（或主要话题为该话题）的 segment 文件。
+- `get-topic-list()`：列出所有话题，并标记当前 segment 的主要话题为 `(current)`。
+- `write_topic_note({ content, topics })`：`content` 写 segment 记录；`topics` 是 `{ slug, main }` 数组，包含主要话题和所有涉及话题，每个 `main` 是该话题完整的新 `memory/<slug>.md`。服务端写 segment 文件并把所有话题记录到 segment 上。
+- `write_topic({ content })`：只更新当前主要话题的 `agent/memory/<slug>.md`。
 
-`write_topic_note` / `write_topic` 只在整理任务里启用；普通聊天中调用会返回错误，模型也不应再用 `write_file` 改 `topic/` 目录。
+`write_topic_note` / `write_topic` 只在整理任务里启用；普通聊天中调用会返回错误，模型也不应再用 `write_file` 改 `memory/` 目录。
+
+也可以发送 `/update-daily-memory` 立即整理（UI 会调用 `/api/diary/organize`，同样使用独立整理 Agent，不占用主对话）。
 
 也可以发送 `/update-daily-memory` 立即整理（UI 会调用 `/api/diary/organize`，同样使用独立整理 Agent，不占用主对话）。
 
@@ -490,7 +488,7 @@ agent 卡片的「⋯」→「设定」页面只显示 AI.md。记忆按当前�
 
 ```sql
 topics          (slug, name, created_at, updated_at)
-segments        (id, topic_slug, started_at, ended_at, memory_signature, diary_at)
+segments        (id, topic_slug, topics_json, started_at, ended_at, memory_signature, memory_file, diary_at)
 messages        (id, segment_id, topic_slug, role, data_json, created_at)
 ```
 
@@ -521,9 +519,7 @@ messages        (id, segment_id, topic_slug, role, data_json, created_at)
 ## AI self (AI.md)
 ...
 ## Topic: 工作区 Remotion 环境
-agent/topic/workspace-environment/main.md 的内容
-## Latest record (2026-11-18-21-32.md)
-最后一次时间戳记录的内容
+agent/memory/workspace-environment.md 的内容
 </system-memory>
 
 <system-last-message>
@@ -535,19 +531,19 @@ assistant: ...
 （用户原话）
 ```
 
-- 注入的是话题关键记忆 `main.md`，以及最新一条时间戳记录（只带最后一条，不是全部记录）；
+- 注入的是主要话题的 `memory/<slug>.md`；不再附带最新 segment 记录；
 - 新 segment 第一条必发 `<system-memory>` 和 `<system-last-message>`；
 - 同一 segment 内只有 **AI.md 变化**才重发 `<system-memory>`；话题文件变化不会触发重发；
 - `<system-last-message>` 只在新话题的第一条发送，且只算 user/assistant 文本。
 
-### 每日记录格式
+### Segment 记录格式
 
 ```text
-agent/topic/<slug>/<YYYY-MM-DD-HH-mm>.md
+agent/memory/segment/<YYYY-MM-DD-HH-mm>.md
 ```
 
 - 每个 segment 一条记录，文件名时间是该 segment 最后一条消息完成时间；
-- 文件内容只写“做了什么、结果、进展”，不写关键事实；关键事实在 `main.md`；
+- 文件内容只写“做了什么、结果、进展”，不写关键事实；关键事实在话题主文件；
 - 文件本身不写日期/话题/时间标题；
 - Web 的“当天记忆”会按片段编号加分割线：
 
@@ -563,10 +559,10 @@ agent/topic/<slug>/<YYYY-MM-DD-HH-mm>.md
 ...记录...
 ```
 
-### 话题关键记忆
+### 话题主文件
 
 ```text
-agent/topic/<slug>/main.md
+agent/memory/<slug>.md
 ```
 
 ```markdown

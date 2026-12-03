@@ -1,61 +1,68 @@
-﻿import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ToolDefinition } from 'kolorbot-agent-loop';
-import type { ConversationStore, Topic } from 'kolorbot-conversation';
+import type { ConversationStore, Segment, Topic } from 'kolorbot-conversation';
 import {
-  appendDiaryEntry,
   diaryDateKey,
-  readAllTopicMemoryFilesForDate,
-  readDiaryEntries,
-  readDiaryTopicSection,
+  readSegmentMemoryFiles,
+  readSegmentMemoryFilesForDate,
   readTopicMemory,
-  readTopicMemoryFiles,
-  topicMemoryPath,
-  writeTopicMemoryFile,
+  segmentMemoryDirectory,
+  writeSegmentMemoryFile,
   writeTopicMainMemory,
 } from 'kolorbot-memory';
 
 export interface DiaryToolsOptions {
   store: ConversationStore;
-  diaryDir: string;
-  /** Workspace root; topic memory files live under `topic/`. */
+  /** Agent root; memory files live under `memory/`. */
   workspace: string;
-  /** Slug of the topic the current turn belongs to. */
+  /** Slug of the primary topic of the current segment. */
   currentTopicSlug: () => string;
-  /** Diary/topic writes are only legal inside a diary turn. */
+  /** Segment being organized; falls back to the current segment. */
+  currentSegmentId?: () => string | undefined;
+  /** Writes are only legal inside a diary turn. */
   writeEnabled?: () => boolean;
-  /** Timestamp used for the new topic memory filename (segment completion time). */
+  /** Timestamp used for the segment filename (segment completion time). */
   writeAt?: () => Date | undefined;
   now?: () => Date;
+}
+
+interface TopicUpdate {
+  slug: string;
+  main: string;
 }
 
 function currentTopic(options: DiaryToolsOptions): Topic | undefined {
   return options.store.topic(options.currentTopicSlug());
 }
 
-function topicFromInput(
-  options: DiaryToolsOptions,
-  input: Record<string, unknown>,
-  fallbackToCurrent: boolean,
-): Topic | undefined {
-  const raw = typeof input.slug === 'string' ? input.slug.trim() : '';
-  if (raw === '' && fallbackToCurrent) return currentTopic(options);
-  return options.store.topic(raw);
+function currentSegment(options: DiaryToolsOptions): Segment | undefined {
+  const id = options.currentSegmentId?.();
+  return id === undefined ? options.store.currentSegment() : options.store.segment(id);
 }
 
 function unknownSlug(slug: string): { content: string; isError: true } {
   return {
-    content: `Unknown topic slug "${slug}". Call list_topics to see the available slugs.`,
+    content: `Unknown topic slug "${slug}". Call get-topic-list to see the available slugs.`,
     isError: true,
   };
 }
 
+function segmentFileContent(workspace: string, segment: Segment): string | undefined {
+  if (segment.memoryFile === undefined) return undefined;
+  const path = join(segmentMemoryDirectory(workspace), segment.memoryFile);
+  return existsSync(path) ? readFileSync(path, 'utf8') : undefined;
+}
+
+function topicList(options: DiaryToolsOptions): Topic[] {
+  return options.store.listTopics();
+}
+
 /**
- * Topic-aware diary tools.
+ * Memory tools for the new flat layout:
  *
- * These replace handing the raw `daily/*.md` and `topic/*.md` formats to the
- * model: tools own headings, time, ordering, file creation and the current
- * topic lookup.
+ *   memory/<topic-slug>.md
+ *   memory/segment/<YYYY-MM-DD-HH-mm>.md
  */
 export function createDiaryTools(options: DiaryToolsOptions): ToolDefinition[] {
   const now = options.now ?? (() => new Date());
@@ -63,9 +70,9 @@ export function createDiaryTools(options: DiaryToolsOptions): ToolDefinition[] {
 
   return [
     {
-      name: 'read_today_memory',
+      name: 'get-day-do',
       description:
-        'Read every topic\'s timestamped memory records for a local date (today by default), across all agent/topic/<slug>/ directories. Returns records in time order with separators like --------<slug>-HH-mm--------.',
+        "Read every segment memory file for today (or the local date passed as date). Segment files live in agent/memory/segment/<YYYY-MM-DD-HH-mm>.md.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -84,24 +91,29 @@ export function createDiaryTools(options: DiaryToolsOptions): ToolDefinition[] {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
           return { content: 'date must be YYYY-MM-DD.', isError: true };
         }
-        const records = readAllTopicMemoryFilesForDate(options.workspace, date);
-        if (records.length === 0) {
-          return { content: `No topic memory records for ${date}.` };
-        }
+        const files = readSegmentMemoryFilesForDate(options.workspace, date);
+        if (files.length === 0) return { content: `No segment memory files for ${date}.` };
+        const byFile = new Map(
+          options.store
+            .listSegments()
+            .filter((segment) => segment.memoryFile !== undefined)
+            .map((segment) => [segment.memoryFile as string, segment]),
+        );
         return {
-          content: records
-            .map((record) => {
-              const time = record.time.replace(':', '-');
-              return `--------${record.topicSlug}-${time}--------\n${record.content.trim()}`;
+          content: files
+            .map((file) => {
+              const segment = byFile.get(`${file.name}.md`);
+              const label = segment === undefined ? file.name : `${segment.topicSlug}-${file.time.replace(':', '-')}`;
+              return `--------${label}--------\n${file.content.trim()}`;
             })
             .join('\n\n'),
         };
       },
     },
     {
-      name: 'read_topic_memory',
+      name: 'get-topic-do',
       description:
-        'Read one topic\'s durable key memory (main.md) and latest timestamped record, using the same sections as <system-memory>. Requires the topic slug.',
+        'Read one topic main file (agent/memory/<slug>.md) and the ten latest segment files involving that topic or having it as the primary topic. Requires the topic slug.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -120,109 +132,76 @@ export function createDiaryTools(options: DiaryToolsOptions): ToolDefinition[] {
         const topic = options.store.topic(slug);
         if (topic === undefined) return unknownSlug(slug);
         const main = readTopicMemory(options.workspace, slug).trim();
-        const latest = readTopicMemoryFiles(options.workspace, slug).at(-1);
-        const lines = [`## Topic: ${topic.name}`, '', main === '' ? '(no key memory)' : main];
-        if (latest !== undefined) {
-          const name = latest.path.split(/[\\/]/).at(-1) ?? 'latest';
-          lines.push('', `## Latest record (${name})`, '', latest.content.trim());
+        const segments = options.store
+          .listSegments()
+          .filter((segment) => segment.topicSlug === slug || segment.topics.includes(slug))
+          .sort((left, right) => right.startedAt.localeCompare(left.startedAt))
+          .slice(0, 10);
+        const lines = [`## Topic: ${topic.name} (${topic.slug})`, '', main === '' ? '(no main file)' : main];
+        const found = segments
+          .map((segment) => ({ segment, content: segmentFileContent(options.workspace, segment) }))
+          .filter((entry): entry is { segment: Segment; content: string } => entry.content !== undefined);
+        if (found.length > 0) {
+          lines.push('', '## Recent segment files');
+          for (const { segment, content } of found) {
+            lines.push(
+              '',
+              `### ${segment.memoryFile ?? segment.id} · primary ${segment.topicSlug}`,
+              '',
+              content.trim(),
+            );
+          }
         }
         return { content: lines.join('\n') };
       },
     },
     {
-      name: 'list_topics',
+      name: 'get-topic-list',
       description:
-        'List every conversation topic slug and name. The topic of the current turn is marked "(current)".',
+        'List every conversation topic slug and name. The primary topic of the current segment is marked "(current)".',
       inputSchema: {
         type: 'object',
         properties: {},
         additionalProperties: false,
       },
       execute: () => {
-        const topics = options.store.listTopics();
+        const topics = topicList(options);
         if (topics.length === 0) return { content: 'No topics yet.' };
         const current = options.currentTopicSlug();
         return {
           content: topics
-            .map(
-              (topic) =>
-                `- ${topic.slug} — ${topic.name}${topic.slug === current ? ' (current)' : ''}`,
-            )
+            .map((topic) => `- ${topic.slug} — ${topic.name}${topic.slug === current ? ' (current)' : ''}`)
             .join('\n'),
         };
       },
     },
     {
-      name: 'read_diary',
+      name: 'write_topic_note',
       description:
-        'Read a topic diary. Without date, returns the dates that have a section for this topic. With date (YYYY-MM-DD), returns that day\'s section for the topic. Slug defaults to the current topic.',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          slug: {
-            type: 'string',
-            description: 'Topic slug; defaults to the current topic',
-          },
-          date: {
-            type: 'string',
-            description: 'Local date YYYY-MM-DD. Omit to list dates that have this topic',
-          },
-        },
-        additionalProperties: false,
-      },
-      execute: (input: unknown) => {
-        const args = input !== null && typeof input === 'object' ? (input as Record<string, unknown>) : {};
-        const topic = topicFromInput(options, args, true);
-        if (topic === undefined) {
-          const slug = typeof args.slug === 'string' ? args.slug.trim() : '';
-          return slug === '' ? { content: 'No current topic.', isError: true } : unknownSlug(slug);
-        }
-        const date = typeof args.date === 'string' ? args.date.trim() : '';
-        if (date === '') {
-          const dates = [
-            ...new Set(
-              readDiaryEntries(options.diaryDir)
-                .filter((entry) => entry.topic.trim() === topic.name.trim())
-                .map((entry) => entry.date),
-            ),
-          ].sort();
-          if (dates.length === 0) {
-            return {
-              content: `No diary entries for ${topic.name} (${topic.slug}) yet.`,
-            };
-          }
-          return {
-            content: [`Diary dates for ${topic.name} (${topic.slug}):`, ...dates.map((day) => `- ${day}`)].join(
-              '\n',
-            ),
-          };
-        }
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-          return { content: `Invalid date "${date}"; expected YYYY-MM-DD.`, isError: true };
-        }
-        const section = readDiaryTopicSection(options.diaryDir, date, topic.name);
-        if (section === '') {
-          return {
-            content: `No diary section for ${topic.name} (${topic.slug}) on ${date}.`,
-          };
-        }
-        return { content: section };
-      },
-    },
-    {
-      name: 'write_diary',
-      description:
-        'Append a new entry to the CURRENT topic\'s diary at the current local time, or on an explicit date. Creates the day file, the topic section and the HH:mm block when needed. No slug argument is needed.\n\nInput: content (markdown for the new entry) and optional date (YYYY-MM-DD) for a backfill.',
+        'Write one segment record and update the main file of every topic the segment touches. `topics` must include the primary topic; each entry is { slug, main } with the FULL updated main file. The server writes memory/segment/<timestamp>.md and records all topics on the segment.',
       inputSchema: {
         type: 'object',
         properties: {
           content: {
             type: 'string',
-            description: 'New diary entry in markdown; no heading needed',
+            description: 'Segment activity record in markdown; no heading is added.',
           },
-          date: {
+          topics: {
+            type: 'array',
+            description: 'Every topic touched, including the primary topic, with its full updated main file.',
+            items: {
+              type: 'object',
+              properties: {
+                slug: { type: 'string' },
+                main: { type: 'string' },
+              },
+              required: ['slug', 'main'],
+              additionalProperties: false,
+            },
+          },
+          main: {
             type: 'string',
-            description: 'Optional local date YYYY-MM-DD; defaults to today',
+            description: 'Legacy single-topic main file; use topics instead.',
           },
         },
         required: ['content'],
@@ -232,95 +211,65 @@ export function createDiaryTools(options: DiaryToolsOptions): ToolDefinition[] {
       execute: (input: unknown) => {
         if (!writeEnabled()) {
           return {
-            content:
-              'Diary writing is only available during a diary turn. In normal chat, do not write diary entries.',
+            content: 'Segment memory writing is only available during a memory turn.',
             isError: true,
           };
         }
         const args = input !== null && typeof input === 'object' ? (input as Record<string, unknown>) : {};
         const content = typeof args.content === 'string' ? args.content.trim() : '';
-        const dateArg = typeof args.date === 'string' ? args.date.trim() : '';
-        if (dateArg !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(dateArg)) {
-          return { content: `Invalid date "${dateArg}"; expected YYYY-MM-DD.`, isError: true };
-        }
-        const topic = currentTopic(options);
-        if (topic === undefined) {
-          return { content: 'No current topic.', isError: true };
-        }
         if (content === '') return { content: 'content must not be empty.', isError: true };
-        const at = now();
-        const date = dateArg === '' ? diaryDateKey(at) : dateArg;
-        try {
-          const result = appendDiaryEntry(options.diaryDir, date, topic.name, content, at);
-          const topicPath = topicMemoryPath(options.workspace, topic.slug);
-          const hasTopicMemory =
-            existsSync(topicPath) && readFileSync(topicPath, 'utf8').trim() !== '';
-          const requirement = hasTopicMemory
-            ? ''
-            : `\n\nThe current topic has no topic memory file yet. Call write_topic with its key facts, current state and next steps.`;
+        const primary = currentTopic(options);
+        if (primary === undefined) return { content: 'No current topic.', isError: true };
+        const segment = currentSegment(options);
+        if (segment === undefined) return { content: 'No current segment.', isError: true };
+
+        const updates = parseTopicUpdates(args, primary);
+        if ('error' in updates) return { content: updates.error, isError: true };
+        if (!updates.some((update) => update.slug === primary.slug)) {
           return {
-            content: `Wrote diary for ${topic.name} (${topic.slug}) at ${date} ${result.time}.${requirement}`,
-          };
-        } catch (error) {
-          return {
-            content: `Could not write diary: ${error instanceof Error ? error.message : String(error)}`,
+            content: `topics must include the primary topic "${primary.slug}".`,
             isError: true,
           };
         }
-      },
-    },
-    {
-      name: 'write_topic_note',
-      description:
-        'Write one organization result for the CURRENT topic: a timestamped activity record and the full updated durable key memory (main.md). Both are required. No date/time headings are written. The filename timestamp is the completion time of the segment\'s last message, supplied by the server.',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          content: {
-            type: 'string',
-            description: 'Activity record in markdown: what was done and what happened. No heading is added.',
-          },
-          main: {
-            type: 'string',
-            description:
-              'Full updated main.md key memory (facts/decisions/state/next steps); written to agent/topic/<slug>/main.md.',
-          },
-        },
-        required: ['content', 'main'],
-        additionalProperties: false,
-      },
-      concurrency: 'exclusive',
-      execute: (input: unknown) => {
-        if (!writeEnabled()) {
-          return {
-            content:
-              'Topic memory writing is only available during a diary turn. Do not write topic notes in normal chat.',
-            isError: true,
-          };
+        for (const update of updates) {
+          if (options.store.topic(update.slug) === undefined) return unknownSlug(update.slug);
+          if (update.main.trim() === '') {
+            return { content: `main for "${update.slug}" must not be empty.`, isError: true };
+          }
         }
-        const args = input !== null && typeof input === 'object' ? (input as Record<string, unknown>) : {};
-        const content = typeof args.content === 'string' ? args.content.trim() : '';
-        const main = typeof args.main === 'string' ? args.main.trim() : '';
-        if (content === '') return { content: 'content must not be empty.', isError: true };
-        if (main === '') {
-          return {
-            content: 'main is required: pass the full updated main.md available from read_topic_memory.',
-            isError: true,
-          };
-        }
-        const topic = currentTopic(options);
-        if (topic === undefined) return { content: 'No current topic.', isError: true };
+
         const at = options.writeAt?.() ?? now();
         try {
-          const body = /^#\s+/m.test(main) ? main : `# ${topic.name}\n\n${main}`;
-          writeTopicMainMemory(options.workspace, topic.slug, body);
-          const written = writeTopicMemoryFile(options.workspace, topic.slug, at, content);
+          let name: string;
+          let relativePath: string;
+          if (segment.memoryFile !== undefined) {
+            name = segment.memoryFile;
+            const dir = segmentMemoryDirectory(options.workspace);
+            mkdirSync(dir, { recursive: true });
+            writeFileSync(join(dir, name), `${content}\n`, 'utf8');
+            relativePath = join('memory', 'segment', name);
+          } else {
+            const written = writeSegmentMemoryFile(options.workspace, at, content);
+            name = written.name;
+            relativePath = written.relativePath;
+          }
+          const writtenTopics: string[] = [];
+          for (const update of updates) {
+            const topic = options.store.topic(update.slug) as Topic;
+            const body = /^#\s+/m.test(update.main) ? update.main : `# ${topic.name}\n\n${update.main}`;
+            writeTopicMainMemory(options.workspace, update.slug, body);
+            writtenTopics.push(update.slug);
+          }
+          options.store.setSegmentTopics(segment.id, writtenTopics);
+          options.store.setSegmentMemoryFile(segment.id, name);
           return {
-            content: `Wrote topic memory ${written.relativePath} and updated main.md.`,
+            content: `Wrote ${relativePath} and updated ${writtenTopics
+              .map((slug) => `memory/${slug}.md`)
+              .join(', ')}. Primary topic: ${primary.slug}.`,
           };
         } catch (error) {
           return {
-            content: `Could not write topic memory: ${error instanceof Error ? error.message : String(error)}`,
+            content: `Could not write segment memory: ${error instanceof Error ? error.message : String(error)}`,
             isError: true,
           };
         }
@@ -329,14 +278,13 @@ export function createDiaryTools(options: DiaryToolsOptions): ToolDefinition[] {
     {
       name: 'write_topic',
       description:
-        'Create or replace the CURRENT topic\'s durable key memory (agent/topic/<slug>/main.md) with durable facts, decisions, current state, next steps and related paths. No slug argument is needed. This is separate from the timestamped daily records written by write_topic_note.',
+        'Create or replace the primary topic main file (agent/memory/<slug>.md). This only updates the main file, not a segment.',
       inputSchema: {
         type: 'object',
         properties: {
           content: {
             type: 'string',
-            description:
-              'Full topic memory in markdown. A "# <topic name>" heading is added automatically when missing.',
+            description: 'Full topic main memory in markdown.',
           },
         },
         required: ['content'],
@@ -346,8 +294,7 @@ export function createDiaryTools(options: DiaryToolsOptions): ToolDefinition[] {
       execute: (input: unknown) => {
         if (!writeEnabled()) {
           return {
-            content:
-              'Topic memory writing is only available during a diary turn. Do not rewrite topic files in normal chat.',
+            content: 'Topic memory writing is only available during a memory turn.',
             isError: true,
           };
         }
@@ -359,9 +306,7 @@ export function createDiaryTools(options: DiaryToolsOptions): ToolDefinition[] {
         const body = /^#\s+/m.test(content) ? content : `# ${topic.name}\n\n${content}`;
         try {
           const written = writeTopicMainMemory(options.workspace, topic.slug, body);
-          return {
-            content: `Wrote key topic memory ${written.relativePath}.`,
-          };
+          return { content: `Wrote topic main ${written.relativePath}.` };
         } catch (error) {
           return {
             content: `Could not write topic memory: ${error instanceof Error ? error.message : String(error)}`,
@@ -371,4 +316,34 @@ export function createDiaryTools(options: DiaryToolsOptions): ToolDefinition[] {
       },
     },
   ];
+}
+
+function parseTopicUpdates(
+  args: Record<string, unknown>,
+  primary: Topic,
+): TopicUpdate[] | { error: string } {
+  const raw = args.topics;
+  if (raw !== undefined) {
+    if (!Array.isArray(raw)) return { error: 'topics must be an array of { slug, main }.' };
+    const updates: TopicUpdate[] = [];
+    for (const entry of raw) {
+      if (entry === null || typeof entry !== 'object') {
+        return { error: 'each topics entry must be { slug, main }.' };
+      }
+      const record = entry as Record<string, unknown>;
+      const slug = typeof record.slug === 'string' ? record.slug.trim() : '';
+      const main = typeof record.main === 'string' ? record.main.trim() : '';
+      if (slug === '' || main === '') {
+        return { error: 'each topics entry needs a non-empty slug and main.' };
+      }
+      if (!updates.some((update) => update.slug === slug)) updates.push({ slug, main });
+    }
+    if (updates.length === 0) return { error: 'topics must contain at least the primary topic.' };
+    return updates;
+  }
+  const main = typeof args.main === 'string' ? args.main.trim() : '';
+  if (main === '') {
+    return { error: `topics is required; include the primary topic "${primary.slug}".` };
+  }
+  return [{ slug: primary.slug, main }];
 }

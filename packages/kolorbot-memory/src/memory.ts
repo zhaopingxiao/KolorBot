@@ -1,4 +1,4 @@
-﻿import { createHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -345,51 +345,59 @@ export function formatMemoryBlock(selfContent: string, diaryContent: string): st
   return sections.join('\n');
 }
 
-/** `agent/topic/<slug>.md` (legacy single-file topic memory). */
-export function topicMemoryPath(workspace: string, slug: string): string {
-  return join(workspace, 'topic', `${slug}.md`);
+/** Root of the agent memory directory, `<agentRoot>/memory`. */
+export function memoryDirectory(agentRoot: string): string {
+  return join(agentRoot, 'memory');
 }
 
-export interface TopicMemoryFile {
+function safeMemoryName(value: string): string {
+  const cleaned = value
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
+    .replace(/[. ]+$/g, '')
+    .trim();
+  return cleaned === '' || cleaned === '.' || cleaned === '..' ? 'topic' : cleaned;
+}
+
+/** Flat topic main file: `<agentRoot>/memory/<slug>.md`. */
+export function topicMemoryPath(agentRoot: string, slug: string): string {
+  return join(memoryDirectory(agentRoot), `${safeMemoryName(slug)}.md`);
+}
+
+/** Directory for one markdown file per conversation segment. */
+export function segmentMemoryDirectory(agentRoot: string): string {
+  return join(memoryDirectory(agentRoot), 'segment');
+}
+
+export interface SegmentMemoryFile {
   path: string;
   relativePath: string;
+  /** Filename without `.md`, e.g. `2026-12-03-20-51`. */
+  name: string;
   /** Local date `YYYY-MM-DD` parsed from the filename. */
   date: string;
-  /** Local time `HH-mm` parsed from the filename. */
+  /** Local time `HH:mm` parsed from the filename. */
   time: string;
   content: string;
 }
 
-/** Directory for a topic's memory files, named by topic slug. */
-export function topicMemoryDirectory(workspace: string, topicSlug: string): string {
-  const cleaned = topicSlug
-    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
-    .replace(/[. ]+$/g, '')
-    .trim();
-  const name = cleaned === '' || cleaned === '.' || cleaned === '..' ? 'topic' : cleaned;
-  return join(workspace, 'topic', name);
-}
-
 /** `YYYY-MM-DD-HH-mm.md` in local time. */
-export function topicMemoryFileName(at: Date): string {
-  const date = diaryDateKey(at);
-  const hh = String(at.getHours()).padStart(2, '0');
-  const mm = String(at.getMinutes()).padStart(2, '0');
-  return `${date}-${hh}-${mm}.md`;
+export function segmentMemoryFileName(at: Date): string {
+  return `${diaryDateKey(at)}-${String(at.getHours()).padStart(2, '0')}-${String(at.getMinutes()).padStart(2, '0')}.md`;
 }
 
-/** All timestamped memory files for a topic, oldest first. */
-export function readTopicMemoryFiles(workspace: string, topicSlug: string): TopicMemoryFile[] {
-  const dir = topicMemoryDirectory(workspace, topicSlug);
+/** All segment memory files, oldest first. */
+export function readSegmentMemoryFiles(agentRoot: string): SegmentMemoryFile[] {
+  const dir = segmentMemoryDirectory(agentRoot);
   if (!existsSync(dir)) return [];
-  const files: TopicMemoryFile[] = [];
-  for (const name of readdirSync(dir)) {
-    const match = /^(\d{4}-\d{2}-\d{2})-(\d{2})-(\d{2})\.md$/.exec(name);
+  const files: SegmentMemoryFile[] = [];
+  for (const entry of readdirSync(dir)) {
+    const match = /^(\d{4}-\d{2}-\d{2})-(\d{2})-(\d{2})(?:-\d+)?\.md$/.exec(entry);
     if (match === null) continue;
-    const path = join(dir, name);
+    const path = join(dir, entry);
     files.push({
       path,
-      relativePath: join('topic', topicSlug, name),
+      relativePath: join('memory', 'segment', entry),
+      name: entry.replace(/\.md$/, ''),
       date: match[1] as string,
       time: `${match[2]}:${match[3]}`,
       content: readFileSync(path, 'utf8'),
@@ -398,93 +406,54 @@ export function readTopicMemoryFiles(workspace: string, topicSlug: string): Topi
   return files.sort((left, right) => left.path.localeCompare(right.path));
 }
 
+/** Segment memory files for one local date, oldest first. */
+export function readSegmentMemoryFilesForDate(
+  agentRoot: string,
+  date: string,
+): SegmentMemoryFile[] {
+  return readSegmentMemoryFiles(agentRoot).filter((file) => file.date === date);
+}
+
 /**
- * Read the topic's durable key memory (`topic/<slug>/main.md`).
- * Legacy `topic/<slug>.md` is accepted for older workspaces.
+ * Write one segment record. The preferred filename is the segment's last
+ * message timestamp; a numeric suffix is added if two segments share a minute.
  */
-export function readTopicMemory(workspace: string, topicSlug: string): string {
-  const path = join(topicMemoryDirectory(workspace, topicSlug), 'main.md');
-  if (existsSync(path)) return readFileSync(path, 'utf8');
-  const legacy = topicMemoryPath(workspace, topicSlug);
-  return existsSync(legacy) ? readFileSync(legacy, 'utf8') : '';
-}
-
-/** Write the durable key memory file for a topic. */
-export function writeTopicMainMemory(
-  workspace: string,
-  topicSlug: string,
-  content: string,
-): { path: string; relativePath: string } {
-  const dir = topicMemoryDirectory(workspace, topicSlug);
-  mkdirSync(dir, { recursive: true });
-  const path = join(dir, 'main.md');
-  writeFileSync(path, `${content.trim()}\n`, 'utf8');
-  return { path, relativePath: join('topic', topicSlug, 'main.md') };
-}
-
-/** Timestamped "what was done" records for one local date. */
-export function readTopicMemoryRecordsForDate(
-  workspace: string,
-  topicSlug: string,
-  date: string,
-): TopicMemoryFile[] {
-  return readTopicMemoryFiles(workspace, topicSlug).filter((file) => file.date === date);
-}
-
-/** Memory files for one local date, oldest first. */
-export function readTopicMemoryForDate(
-  workspace: string,
-  topicSlug: string,
-  date: string,
-): string {
-  return readTopicMemoryFiles(workspace, topicSlug)
-    .filter((file) => file.date === date)
-    .map((file) => file.content.trim())
-    .filter((content) => content !== '')
-    .join('\n\n---\n\n');
-}
-
-export interface TopicMemoryRecord extends TopicMemoryFile {
-  /** Directory name under agent/topic, i.e. the topic slug. */
-  topicSlug: string;
-}
-
-/** Every topic's timestamped records for one local date, oldest first. */
-export function readAllTopicMemoryFilesForDate(
-  workspace: string,
-  date: string,
-): TopicMemoryRecord[] {
-  const root = join(workspace, 'topic');
-  if (!existsSync(root)) return [];
-  const records: TopicMemoryRecord[] = [];
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    for (const file of readTopicMemoryFiles(workspace, entry.name)) {
-      if (file.date !== date) continue;
-      records.push({ ...file, topicSlug: entry.name });
-    }
-  }
-  return records.sort(
-    (left, right) =>
-      left.time.localeCompare(right.time) || left.topicSlug.localeCompare(right.topicSlug),
-  );
-}
-
-/** Write one timestamped topic memory file; content has no added headings. */
-export function writeTopicMemoryFile(
-  workspace: string,
-  topicSlug: string,
+export function writeSegmentMemoryFile(
+  agentRoot: string,
   at: Date,
   content: string,
-): { path: string; relativePath: string } {
-  const dir = topicMemoryDirectory(workspace, topicSlug);
+): { path: string; relativePath: string; name: string } {
+  const dir = segmentMemoryDirectory(agentRoot);
   mkdirSync(dir, { recursive: true });
-  const name = topicMemoryFileName(at);
+  const base = segmentMemoryFileName(at).replace(/\.md$/, '');
+  let name = `${base}.md`;
+  let suffix = 2;
+  while (existsSync(join(dir, name))) {
+    name = `${base}-${suffix}.md`;
+    suffix += 1;
+  }
   const path = join(dir, name);
   writeFileSync(path, `${content.trim()}\n`, 'utf8');
-  return { path, relativePath: join('topic', topicSlug, name) };
+  return { path, relativePath: join('memory', 'segment', name), name };
 }
 
+/** Read a topic's flat main memory file, `<agentRoot>/memory/<slug>.md`. */
+export function readTopicMemory(agentRoot: string, topicSlug: string): string {
+  const path = topicMemoryPath(agentRoot, topicSlug);
+  return existsSync(path) ? readFileSync(path, 'utf8') : '';
+}
+
+/** Write a topic's flat main memory file. */
+export function writeTopicMainMemory(
+  agentRoot: string,
+  topicSlug: string,
+  content: string,
+): { path: string; relativePath: string } {
+  const path = topicMemoryPath(agentRoot, topicSlug);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${content.trim()}\n`, 'utf8');
+  return { path, relativePath: join('memory', `${safeMemoryName(topicSlug)}.md`) };
+}
 /** Signature of the persona only (topic switches always resend the block). */
 export function personaSignature(content: string): string {
   return content.trim() === '' ? '' : `v1:${createHash('sha1').update(content).digest('hex')}`;
@@ -494,21 +463,13 @@ export interface TopicMemoryInput {
   persona: string;
   topicName: string;
   topicContent: string;
-  /** Date of the diary section used, `YYYY-MM-DD`. */
-  diaryDate?: string;
-  diaryContent?: string;
-  /** Filename of the latest timestamped topic record, e.g. `2026-11-18-21-32.md`. */
-  recordName?: string;
-  recordContent?: string;
 }
 
-/** `<system-memory>` for one topic visit: persona + key memory + latest record. */
+/** `<system-memory>` for a new segment: AI.md + the primary topic main file. */
 export function formatTopicMemoryBlock(input: TopicMemoryInput): string {
   const persona = input.persona.trim();
   const topic = input.topicContent.trim();
-  const record = input.recordContent?.trim() ?? '';
-  const diary = input.diaryContent?.trim() ?? '';
-  if (persona === '' && topic === '' && record === '' && diary === '') return '';
+  if (persona === '' && topic === '') return '';
   const sections: string[] = ['<system-memory>'];
   const push = (heading: string, body: string): void => {
     if (sections.length > 1) sections.push('');
@@ -516,15 +477,6 @@ export function formatTopicMemoryBlock(input: TopicMemoryInput): string {
   };
   if (persona !== '') push('## AI self (AI.md)', clipSelf(persona));
   if (topic !== '') push(`## Topic: ${input.topicName}`, topic);
-  if (record !== '') {
-    push(
-      `## Latest record (${input.recordName ?? 'unknown'})`,
-      record,
-    );
-  }
-  if (diary !== '') {
-    push(`## Latest diary (${input.diaryDate ?? 'unknown'})`, diary);
-  }
   sections.push('</system-memory>');
   return sections.join('\n');
 }
@@ -793,7 +745,7 @@ function stripSystemBlocks(content: string): string {
  * Trigger message for writing one segment's activity record and updating the
  * topic's key memory.
  *
- * The layout is `agent/topic/<slug>/<YYYY-MM-DD-HH-mm>.md`.
+ * The layout is `agent/memory/segment/<YYYY-MM-DD-HH-mm>.md`.
  * The filename timestamp is the segment's last message completion time.
  */
 export function buildTopicDiaryMessage(
@@ -804,17 +756,18 @@ export function buildTopicDiaryMessage(
   const date = options.targetDate ?? diaryDateKey(now);
   const slug = segments[0]?.topicSlug ?? 'unknown';
   const lines: string[] = [
-    `It's ${formatTimestamp(now)}. Organize the topic segment below: write its activity record and update its key memory.`,
+    `It's ${formatTimestamp(now)}. Organize the segment below: write its segment record and update the main files of every topic it touches.`,
     '',
     'Use the dedicated tools:',
-    `- read_topic_memory({ slug: "${slug}" }): read the current main.md and latest record first.`,
-    '- write_topic_note({ content, main }): content is the activity record for this segment; main is the full updated key memory. The server chooses the timestamp from the segment\'s last message completion time; do not write date, time or headings.',
+    `- get-topic-do({ slug: "${slug}" }): read this topic's main file and its ten latest segment files first.`,
+    '- get-topic-list(): list every topic; the primary topic of this segment is marked (current).',
+    '- write_topic_note({ content, topics }): content is the segment record; topics is an array of { slug, main } for the primary topic and every other topic this segment actually touches. Each main is the FULL updated topic main file. The server writes memory/segment/<timestamp>.md and records all topics on the segment.',
     '',
   ];
   if (segments.length === 0) {
     lines.push('No transcript is attached; do not invent content.');
   } else {
-    lines.push('Topic segment transcript:');
+    lines.push('Segment transcript:');
     for (const segment of segments) {
       lines.push('', `## ${segment.topicName} (${segment.topicSlug})`);
       for (const message of segment.messages) {
@@ -828,12 +781,14 @@ export function buildTopicDiaryMessage(
   lines.push(
     '',
     'Rules:',
-    `1. First call read_topic_memory({ slug: "${slug}" }) to read the current main.md and latest record.`,
-    '2. Call write_topic_note with content = only the activity record markdown. Never write a heading, date, time or "### HH:mm".',
-    '3. Every organization must also pass main = the FULL updated main.md: keep existing durable facts, merge new durable facts/decisions/state/next steps, and do not paste the raw transcript. If there are no key changes, pass the current main unchanged.',
-    '4. The output file is topic/<slug>/<YYYY-MM-DD-HH-mm>.md; its timestamp is the last message completion time, not the organization time.',
-    '5. Do not use write_file for topic memory. The tool owns the directory, filename and main.md update.',
-    '6. If there is genuinely no new content, reply "No new content." and do not invent files or facts.',
+    `1. First call get-topic-do({ slug: "${slug}" }) to read the primary topic main file and recent segment records.`,
+    '2. Carefully decide whether the transcript also touches other topics. If it does, include every one of those topics in the topics array and update each topic main file; the primary topic stays primary for the UI divider.',
+    '3. write_topic_note must receive content = only the segment activity record. Never write a heading, date, time or "### HH:mm".',
+    '4. topics must include the primary topic. Every entry needs the FULL updated main file: keep existing durable facts, merge new facts/decisions/state/next steps, and do not paste the raw transcript. Unchanged mains are allowed.',
+    '5. The server records all topic slugs on the segment, but the UI and get-topic-list continue to show the primary topic only.',
+    '6. The output file is memory/segment/<YYYY-MM-DD-HH-mm>.md; its timestamp is the last message completion time, not the organization time.',
+    '7. Do not use write_file for memory. The tool owns the directory, filename, segment topics and topic main updates.',
+    '8. If there is genuinely no new content, reply "No new content." and do not invent files or facts.',
     `Context date: ${date}.`,
   );
   return lines.join('\n');

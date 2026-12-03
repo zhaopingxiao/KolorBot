@@ -17,106 +17,106 @@ async function run(
   return typeof result === 'string' ? { content: result } : result;
 }
 
-test('diary tools use the current topic and require topic memory', async () => {
+test('memory tools use flat topic files and segment files', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'kolorbot-diary-tools-'));
   const store = new ConversationStore({ path: join(dir, 'conversation.db') });
-  const daily = join(dir, 'daily');
   const at = new Date(2026, 10, 14, 19, 21);
   try {
     const topic = store.ensureTopic('Remotion', 'remotion');
+    const greeting = store.ensureTopic('Greeting', 'greeting');
     store.startSegment(topic.slug);
     const tools = createDiaryTools({
       store,
-      diaryDir: daily,
       workspace: dir,
       currentTopicSlug: () => 'remotion',
       writeAt: () => at,
       now: () => at,
     });
 
-    const list = await run(tools, 'list_topics', {});
+    const list = await run(tools, 'get-topic-list', {});
     assert.match(list.content, /remotion — Remotion \(current\)/);
+    assert.match(list.content, /greeting — Greeting/);
 
-    const empty = await run(tools, 'read_diary', {});
-    assert.match(empty.content, /No diary entries/);
-
-    const written = await run(tools, 'write_diary', { content: '第一条记录' });
-    assert.match(written.content, /Wrote diary/);
-    assert.match(written.content, /write_topic/);
-    const raw = readFileSync(join(daily, '2026-11-14.md'), 'utf8');
-    assert.match(raw, /## Remotion/);
-    assert.match(raw, /### 19:21/);
-    assert.match(raw, /第一条记录/);
+    const empty = await run(tools, 'get-day-do', {});
+    assert.match(empty.content, /No segment memory files/);
 
     const topicWritten = await run(tools, 'write_topic', {
-      content: '- 项目路径：workspace/remotion-project\n- 当前状态：测试中',
+      content: '- 项目路径：workspace/remotion-project',
     });
-    assert.match(topicWritten.content, /Wrote key topic memory/);
-    const topicRaw = readFileSync(join(dir, 'topic', 'remotion', 'main.md'), 'utf8');
-    assert.match(topicRaw, /^# Remotion/);
-    assert.match(topicRaw, /remotion-project/);
+    assert.match(topicWritten.content, /memory[\\/]remotion\.md/);
+    const mainRaw = readFileSync(join(dir, 'memory', 'remotion.md'), 'utf8');
+    assert.match(mainRaw, /^# Remotion/);
+    assert.match(mainRaw, /remotion-project/);
 
     const note = await run(tools, 'write_topic_note', {
       content: '- 记忆直接内容\n- 无标题',
-      main: '# Remotion\n\n- 更新后的关键记忆',
+      topics: [
+        { slug: 'remotion', main: '# Remotion\n\n- 更新后的关键记忆' },
+        { slug: greeting.slug, main: '# Greeting\n\n- 同时涉及的问候' },
+      ],
     });
-    assert.match(note.content, /topic[\\/]remotion[\\/]2026-11-14-19-21\.md/);
-    assert.match(note.content, /updated main\.md/);
-    const noteRaw = readFileSync(
-      join(dir, 'topic', 'remotion', '2026-11-14-19-21.md'),
+    assert.equal(note.isError, undefined);
+    assert.match(note.content, /memory[\\/]segment[\\/]2026-11-14-19-21\.md/);
+    const segmentRaw = readFileSync(
+      join(dir, 'memory', 'segment', '2026-11-14-19-21.md'),
       'utf8',
     );
-    assert.match(noteRaw, /记忆直接内容/);
-    assert.equal(noteRaw.includes('### 19:21'), false);
-    assert.equal(noteRaw.startsWith('#'), false);
-    assert.match(readFileSync(join(dir, 'topic', 'remotion', 'main.md'), 'utf8'), /更新后的关键记忆/);
+    assert.match(segmentRaw, /记忆直接内容/);
+    assert.equal(segmentRaw.includes('### 19:21'), false);
+    assert.match(readFileSync(join(dir, 'memory', 'remotion.md'), 'utf8'), /更新后的关键记忆/);
+    assert.match(readFileSync(join(dir, 'memory', 'greeting.md'), 'utf8'), /同时涉及的问候/);
 
-    const combined = await run(tools, 'read_topic_memory', { slug: 'remotion' });
-    assert.match(combined.content, /## Topic: Remotion/);
-    assert.match(combined.content, /更新后的关键记忆/);
-    assert.match(combined.content, /## Latest record \(2026-11-14-19-21\.md\)/);
-    assert.match(combined.content, /记忆直接内容/);
+    const segment = store.currentSegment();
+    assert.deepEqual(segment?.topics, ['remotion', 'greeting']);
+    assert.equal(segment?.memoryFile, '2026-11-14-19-21.md');
 
-    const dates = await run(tools, 'read_diary', {});
-    assert.match(dates.content, /2026-11-14/);
-    const section = await run(tools, 'read_diary', { date: '2026-11-14' });
-    assert.match(section.content, /## Remotion/);
-    assert.match(section.content, /第一条记录/);
+    const topicDo = await run(tools, 'get-topic-do', { slug: 'greeting' });
+    assert.match(topicDo.content, /## Topic: Greeting \(greeting\)/);
+    assert.match(topicDo.content, /同时涉及的问候/);
+    assert.match(topicDo.content, /记忆直接内容/);
+
+    const day = await run(tools, 'get-day-do', { date: '2026-11-14' });
+    assert.match(day.content, /--------remotion-19-21--------/);
+    assert.match(day.content, /记忆直接内容/);
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
 
-test('read_today_memory merges all topic records in time order', async () => {
+test('get-day-do reads segment files in time order', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'kolorbot-diary-tools-today-'));
   const store = new ConversationStore({ path: join(dir, 'conversation.db') });
   try {
     const topic = store.ensureTopic('Remotion', 'remotion');
-    store.startSegment(topic.slug);
-    mkdirSync(join(dir, 'topic', 'greeting'), { recursive: true });
-    mkdirSync(join(dir, 'topic', 'remotion'), { recursive: true });
+    const greeting = store.ensureTopic('Greeting', 'greeting');
+    const first = store.startSegment(topic.slug);
+    const second = store.startSegment(greeting.slug);
+    mkdirSync(join(dir, 'memory', 'segment'), { recursive: true });
     writeFileSync(
-      join(dir, 'topic', 'greeting', '2026-11-14-08-00.md'),
+      join(dir, 'memory', 'segment', '2026-11-14-08-00.md'),
       '早上完成了问候。\n',
       'utf8',
     );
     writeFileSync(
-      join(dir, 'topic', 'remotion', '2026-11-14-19-21.md'),
+      join(dir, 'memory', 'segment', '2026-11-14-19-21.md'),
       '晚上继续 remotion。\n',
       'utf8',
     );
+    store.setSegmentTopics(first.id, [topic.slug]);
+    store.setSegmentTopics(second.id, [greeting.slug]);
+    store.setSegmentMemoryFile(first.id, '2026-11-14-08-00.md');
+    store.setSegmentMemoryFile(second.id, '2026-11-14-19-21.md');
     const tools = createDiaryTools({
       store,
-      diaryDir: join(dir, 'daily'),
       workspace: dir,
       currentTopicSlug: () => 'remotion',
     });
-    const result = await run(tools, 'read_today_memory', { date: '2026-11-14' });
+    const result = await run(tools, 'get-day-do', { date: '2026-11-14' });
     assert.equal(result.isError, undefined);
     assert.ok(
-      result.content.indexOf('--------greeting-08-00--------') <
-        result.content.indexOf('--------remotion-19-21--------'),
+      result.content.indexOf('--------remotion-08-00--------') <
+        result.content.indexOf('--------greeting-19-21--------'),
     );
     assert.match(result.content, /早上完成了问候/);
     assert.match(result.content, /晚上继续 remotion/);
@@ -126,7 +126,7 @@ test('read_today_memory merges all topic records in time order', async () => {
   }
 });
 
-test('diary/topic writes are blocked outside a diary turn', async () => {
+test('memory writes are blocked outside a memory turn', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'kolorbot-diary-tools-guard-'));
   const store = new ConversationStore({ path: join(dir, 'conversation.db') });
   try {
@@ -134,17 +134,19 @@ test('diary/topic writes are blocked outside a diary turn', async () => {
     store.startSegment(topic.slug);
     const tools = createDiaryTools({
       store,
-      diaryDir: join(dir, 'daily'),
       workspace: dir,
       currentTopicSlug: () => 'remotion',
       writeEnabled: () => false,
     });
-    const diary = await run(tools, 'write_diary', { content: '不应写入' });
-    assert.equal(diary.isError, true);
-    assert.match(diary.content, /only available during a diary turn/);
+    const note = await run(tools, 'write_topic_note', {
+      content: '不应写入',
+      topics: [{ slug: 'remotion', main: '不应写入' }],
+    });
+    assert.equal(note.isError, true);
+    assert.match(note.content, /only available during a memory turn/);
     const topicWrite = await run(tools, 'write_topic', { content: '不应写入' });
     assert.equal(topicWrite.isError, true);
-    assert.match(topicWrite.content, /only available during a diary turn/);
+    assert.match(topicWrite.content, /only available during a memory turn/);
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });

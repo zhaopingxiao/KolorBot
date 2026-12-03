@@ -20,7 +20,7 @@ KolorBot 是一个本地运行的 Node.js 智能体运行时，配一个轻量 W
 - 整个应用只有一条对话，按话题划分为 `topics` / `segments` / `messages`。
 - 模型消息先做话题判定；切换话题会新开 segment，模型上下文只取当前 segment。
 - 技能遵循 Claude `SKILL.md`，支持三组技能目录；技能可以声明 MCP server。
-- 记忆由 `AI.md` 和每个话题的 `agent/topic/<slug>/*.md` 时间戳记忆文件组成。
+- 记忆由 `AI.md`、`agent/memory/<slug>.md` 话题主文件和 `agent/memory/segment/<YYYY-MM-DD-HH-mm>.md` segment 文件组成。
 - Web UI 白色极简风，支持桌面和移动端抽屉。
 - 有 Windows 单文件发布版，内置 Node/runtime，空目录可运行。
 
@@ -62,7 +62,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 事件流、取消、超时、`concludeTurn`、上下文导入导出。
 - 本地工具：文件读写、bash、后台 bash、技能读取、`read_image`。`read_image` 会把图片附到下一次模型请求；不支持视觉的模型自动降级。
 - 后台 bash：`bash({ wait: true })` 立即返回任务名（首个命令参数 + `_2`/`_3`），后台输出由 `read_bash_output` 读取，`stop_bash` 停止；最多 8 个同时运行，重启不保留。完成时通过 Web 会话通知 AI。
-- `KOLOR_SYSTEM_PROMPT` 描述：话题组织、`list_topics` / `read_today_memory` / `read_topic_memory` / `read_diary` 可读、`write_topic_note` 等写入只在整理任务启用；普通聊天不要写话题记忆。
+- `KOLOR_SYSTEM_PROMPT` 描述：话题组织、`get-topic-list` / `get-day-do` / `get-topic-do` 可读、`write_topic_note` 等写入只在整理任务启用；普通聊天不要写话题记忆。
 
 ### 3.2 单对话与话题（`kolorbot-conversation`）
 
@@ -78,7 +78,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 新话题创建/复用 topic，开始新 segment，`pool.disposeSession('main')`。
 - 模型上下文只包含当前 segment；切回旧话题也开新 segment，不恢复该话题旧消息。
 - 新 segment 第一条注入：
-  - `<system-memory>`：AI.md + `agent/topic/<slug>/main.md` 关键记忆 + 最新一条 `<YYYY-MM-DD-HH-mm>.md` 记录；
+  - `<system-memory>`：AI.md + `agent/memory/<slug>.md` 话题主文件；
   - `<system-last-message>`：上一 segment 最后 10 条 user/assistant 文本。
 - 同一 segment 内只有 AI.md 变化才重新注入记忆。
 - 重置 `/api/sessions/main/reset` 清空消息/segment，保留话题与记忆文件。
@@ -105,25 +105,27 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 
 #### 话题记忆文件
 
-- 关键记忆：`agent/topic/<slug>/main.md`。
-  - 只放可复用事实、状态、决定、待办；`<system-memory>` 使用它。
-  - `<system-memory>` 还带当前话题最新一条时间戳记录（按文件名排序最后一条）。
-  - `write_topic` 写这个文件；旧的 `agent/topic/<slug>.md` 仅作读取兜底。
-- 每日记录：`agent/topic/<slug>/<YYYY-MM-DD-HH-mm>.md`。
+- 话题主文件：`agent/memory/<slug>.md`。
+  - 只放可复用事实、状态、决定、待办；`<system-memory>` 使用主要话题的这个文件。
+  - `write_topic` 写这个文件；`write_topic_note` 会同时更新所有涉及话题的主文件。
+- Segment 文件：`agent/memory/segment/<YYYY-MM-DD-HH-mm>.md`。
   - 每个 segment 一条，文件名时间是该 segment 最后一条消息的完成时间，不是整理时间。
   - 只写“做了什么、结果、进展”，不写关键事实，不写 `# 日期` / `## 话题` / `### HH:mm`。
   - 同一天多个片段在话题页按 `### 片段 N · HH:mm` + `---` 分隔显示。
-  - 旧的 `agent/daily` 日记格式不再由整理任务写入。
-- `read_today_memory({ date? })`：扫描所有 `agent/topic/<slug>/` 下当天的时间戳文件，按 `HH-mm` 排序，每条前输出 `--------<slug>-HH-mm--------`。
-- `read_topic_memory({ slug })`：返回指定话题的 `main.md` + 最新记录，格式与 `<system-memory>` 的 Topic / Latest record 一致。
+  - 旧 `agent/daily` 日记格式不再使用。
+- 新 segment 的 conversation 元数据有 `topics`：主要话题在第一项，后面是整理时识别出的所有涉及话题；UI 分割线仍只显示主要话题。
+- `get-day-do({ date? })`：读取当天所有 segment 文件，按时间排序。
+- `get-topic-do({ slug })`：读取指定话题主文件和最近 10 个涉及该话题的 segment 文件。
+- `get-topic-list()`：列出所有话题，标记当前 segment 的主要话题。
 
 #### 整理任务
 
 - **切换话题自动整理（2026-11-18）**：上一 segment 关闭后，将其对话记录交给独立的整理 Agent（`diary-<uuid>`，独立 `AgentPool`，`context = []`），不占用主对话、不复用主 Agent 上下文。
 - **跨天强制分段**：同一话题跨本地日期时，第二天第一条普通消息会强制新开 segment；上一天 segment 被关闭并进入整理队列。
-- 整理工具是 `write_topic_note({ content, main })`：`content` 写每日记录，`main` 更新 `main.md`；服务端绑定当前话题和最后消息时间。
-- 整理 Agent 会先读 `read_topic_memory`，再把 `main.md` 一起更新；不再只写时间戳文件。
-- 任务完成后上下文丢弃，只保留每日记录和 `main.md` 写入，并标记 `diary_at`。
+- 整理工具是 `write_topic_note({ content, topics })`：`content` 写 segment 文件，`topics` 是 `{ slug, main }` 数组，包含主要话题和所有涉及话题的完整新主文件。
+- 每个 segment 单独整理；服务端绑定当前 segment、主要话题和最后消息时间。
+- 整理 Agent 先调用 `get-topic-do`，再更新所有涉及话题；segment 的 `topics` 写入数据库。
+- 任务完成后上下文丢弃，只保留 segment 文件、话题主文件和 `diary_at`。
 - 10 分钟静默仍作为兜底；主对话每轮结束后还会扫描除当前 segment 外的 pending segment，补做切换时漏掉的整理。
 - 历史页补写、UI `/update-daily-memory` 也走独立整理 Agent（`/api/diary/organize`）。
 
@@ -234,8 +236,8 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 打包前需要把源码 `packages/kolorbot-web/public` 和 `inner/` 复制到 `staging/`；当前构建脚本会读取 `staging/public`。
 - 当前 release：
   - 版本 0.4.0
-  - 大小 136,376,832 bytes
-  - SHA256 `F66665A41F814C5BFE4989342BC3336E92C2571218CAEE934259860A323E5EFC`
+  - 大小 136,376,320 bytes
+  - SHA256 `A937DB496E7E0B549FA146AAC649ED5A512D32493766C85E0151D4CEF0158646`
 - 运行中的 `KolorBotMain.exe` 会锁住输出文件；打包前先关闭旧进程，或先改名旧 exe 再构建。
 - 未显式指定端口时，CLI、release 和 `restart.cmd` 都按 **3399 → 3420 → 随机** 选择；显式 `--port` / `KOLOR_WEB_PORT` 不回退。
 
@@ -264,14 +266,17 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
     ├── conversation.db   # topics / segments / messages
     ├── skills/           # Agent Skill
     ├── AI.md             # 固定头部 + 性格/自我认知
-    ├── topic/<slug>/main.md + <YYYY-MM-DD-HH-mm>.md
+    ├── memory/
+    │   ├── <slug>.md                  # 话题主文件
+    │   └── segment/<YYYY-MM-DD-HH-mm>.md
     └── workspace/        # 文件/bash 工具根；assets/、projects/ 等
 ```
 
 - `KOLOR_FRAME_ROOT` 可改 agent 的 workspace 根目录。
-- AI.md、daily/ 旧日记、topic/ 新记忆文件都是普通 Markdown，可直接编辑/备份。
+- AI.md、memory/ 里的 Markdown 都是普通文件，可直接编辑/备份。
 - 2026-11-17 起默认数据目录从 `~/.kolor` 改为 `~/.kolorbot`；现有数据已迁移，旧目录备份在 `C:\Users\jiayi\.kolor.backup-20261117-190135`。应用不再读取旧目录。
-- 2026-11-28 起 `workspace/` 改名为 `agent/`；`assets/`、`projects/` 等移入 `agent/workspace/`，`topic/`、`AI.md`、`conversation.db` 留在 `agent/`。`~/.kolorbot/skills` 是 Kolorbot Skill，不会被迁移。代码不再做自动目录迁移；以后只改读取路径。
+- 2026-11-28 起 `workspace/` 改名为 `agent/`；`assets/`、`projects/` 等移入 `agent/workspace/`，`AI.md`、`conversation.db` 留在 `agent/`。`~/.kolorbot/skills` 是 Kolorbot Skill，不会被迁移。代码不再做自动目录迁移；以后只改读取路径。
+- 2026-12-03 起 `agent/topic/<slug>/` 改为 `agent/memory/<slug>.md` + `agent/memory/segment/`；旧数据已手动迁移并备份。
 - 用户曾手动清空数据：数据库缺数据、话题 404、记忆为空都不是 bug。
 
 ## 5. HTTP API 概览
@@ -400,10 +405,10 @@ pnpm test
 - 设定页只显示 AI.md（名字/头像路径/预览），不再有旧日记项；页面 key/hash 仍是 memory。
 - 输入框输入 / 弹出三条指令补全：/self-md-update、/self-md-tell、/update-daily-memory。
 - AI.md 固定格式：# 名字 → ## head-image → > 头像路径。
-- 新记忆文件：agent/topic/<slug>/main.md 关键记忆 + <YYYY-MM-DD-HH-mm>.md 每日记录；write_topic_note 只在整理任务启用。
+- 新记忆文件：agent/memory/<slug>.md 话题主文件 + memory/segment/<YYYY-MM-DD-HH-mm>.md 记录；write_topic_note 只在整理任务启用。
 - 默认端口：3399 → 3420 → 随机；显式 --port / KOLOR_WEB_PORT 不回退。
 - Electron 桌面端已删除，暂停使用。
-- 测试 132/132；release SHA256 F66665A41F814C5BFE4989342BC3336E92C2571218CAEE934259860A323E5EFC。
+- 测试 132/132；release SHA256 A937DB496E7E0B549FA146AAC649ED5A512D32493766C85E0151D4CEF0158646。
 - 代码已推送到 https://github.com/zhaopingxiao/KolorBot.git。
 ```
 

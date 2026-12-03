@@ -77,7 +77,7 @@ async function tempApp(
   const home = mkdtempSync(join(tmpdir(), 'kolorbot-web-topic-'));
   const frameRoot = join(home, 'workspace');
   mkdirSync(join(frameRoot, 'daily'), { recursive: true });
-  mkdirSync(join(frameRoot, 'topic'), { recursive: true });
+  mkdirSync(join(frameRoot, 'memory', 'segment'), { recursive: true });
   writeFileSync(join(frameRoot, 'AI.md'), '# 测试 AI\n\n温柔、直接。\n', 'utf8');
   const app = await createKolorWebServer({
     home,
@@ -156,21 +156,10 @@ test('switches topics, injects topic memory and the previous 10 messages', async
   t.after(() => model.close());
   const { app, frameRoot } = await tempApp(t, model.url);
 
-  const today = diaryDateKey(new Date());
+  mkdirSync(join(frameRoot, 'memory'), { recursive: true });
   writeFileSync(
-    join(frameRoot, 'topic', 'remotion.md'),
+    join(frameRoot, 'memory', 'remotion.md'),
     '# 工作区 Remotion 环境\n\n- 项目在 workspace/remotion-project\n',
-    'utf8',
-  );
-  mkdirSync(join(frameRoot, 'topic', 'remotion'), { recursive: true });
-  writeFileSync(
-    join(frameRoot, 'topic', 'remotion', '2026-11-18-21-02.md'),
-    '较早的记录。\n',
-    'utf8',
-  );
-  writeFileSync(
-    join(frameRoot, 'topic', 'remotion', '2026-11-18-21-32.md'),
-    '最后一次记录：时间轴已经改完。\n',
     'utf8',
   );
 
@@ -186,9 +175,7 @@ test('switches topics, injects topic memory and the previous 10 messages', async
   assert.match(firstContent, /<system-memory>/);
   assert.match(firstContent, /测试 AI/);
   assert.match(firstContent, /workspace\/remotion-project/);
-  assert.match(firstContent, /## Latest record \(2026-11-18-21-32\.md\)/);
-  assert.match(firstContent, /最后一次记录：时间轴已经改完/);
-  assert.equal(firstContent.includes('较早的记录'), false);
+  assert.equal(firstContent.includes('Latest record'), false);
   assert.equal(firstContent.includes('<system-last-message>'), false);
 
   await postChat(app, '随便聊聊');
@@ -429,7 +416,7 @@ test('the idle diary writes a topic section and creates the topic file', async (
     const send = (value: unknown): void => {
       response.write(`data: ${JSON.stringify(value)}\n\n`);
     };
-    if (lastUser.includes('Organize the topic segment below')) {
+    if (lastUser.includes('Organize the segment below')) {
       const hasTool = messages.some((message) => message.role === 'tool');
       if (!hasTool) {
         send({
@@ -485,13 +472,13 @@ test('the idle diary writes a topic section and creates the topic file', async (
   });
 
   await postChat(app, 'remotion 的时间轴改好了');
-  const topicDir = join(frameRoot, 'topic', 'remotion');
+  const segmentDir = join(frameRoot, 'memory', 'segment');
   let topicFile = '';
   for (let attempt = 0; attempt < 100; attempt += 1) {
     try {
-      const names = readdirSync(topicDir).filter((name) => name.endsWith('.md'));
+      const names = readdirSync(segmentDir).filter((name) => name.endsWith('.md'));
       if (names.length > 0) {
-        topicFile = join(topicDir, names[0] as string);
+        topicFile = join(segmentDir, names[0] as string);
         break;
       }
     } catch {
@@ -504,7 +491,7 @@ test('the idle diary writes a topic section and creates the topic file', async (
   assert.match(topicFile, new RegExp(`${today}-\\d{2}-\\d{2}\\.md$`));
   assert.match(memory, /把 remotion 的时间轴改好了/);
   assert.equal(memory.includes('###'), false);
-  assert.match(readFileSync(join(topicDir, 'main.md'), 'utf8'), /时间轴已改好/);
+  assert.match(readFileSync(join(frameRoot, 'memory', 'remotion.md'), 'utf8'), /时间轴已改好/);
 });
 test('switching topics queues the previous segment and updates main.md', async (t) => {
   const server = createServer(async (request, response) => {
@@ -543,7 +530,7 @@ test('switching topics queues the previous segment and updates main.md', async (
     const send = (value: unknown): void => {
       response.write(`data: ${JSON.stringify(value)}\n\n`);
     };
-    if (lastUser.includes('Organize the topic segment below')) {
+    if (lastUser.includes('Organize the segment below')) {
       if (!messages.some((message) => message.role === 'tool')) {
         send({
           choices: [
@@ -593,11 +580,11 @@ test('switching topics queues the previous segment and updates main.md', async (
   });
   await postChat(app, 'greeting 第一段');
   await postChat(app, 'remotion 切换');
-  const topicDir = join(frameRoot, 'topic', 'greeting');
+  const segmentDir = join(frameRoot, 'memory', 'segment');
   let record = '';
   for (let attempt = 0; attempt < 100; attempt += 1) {
     try {
-      record = readdirSync(topicDir).find((name) => /^\d{4}-\d{2}-\d{2}-\d{2}-\d{2}\.md$/.test(name)) ?? '';
+      record = readdirSync(segmentDir).find((name) => /^\d{4}-\d{2}-\d{2}-\d{2}-\d{2}\.md$/.test(name)) ?? '';
       if (record !== '') break;
     } catch {
       // The isolated diary turn may still be running.
@@ -605,8 +592,8 @@ test('switching topics queues the previous segment and updates main.md', async (
     await new Promise((resolve) => setTimeout(resolve, 30));
   }
   assert.notEqual(record, '');
-  assert.match(readFileSync(join(topicDir, record), 'utf8'), /上一段做了什么/);
-  assert.match(readFileSync(join(topicDir, 'main.md'), 'utf8'), /切换后的关键记忆/);
+  assert.match(readFileSync(join(segmentDir, record), 'utf8'), /上一段做了什么/);
+  assert.match(readFileSync(join(frameRoot, 'memory', 'greeting.md'), 'utf8'), /切换后的关键记忆/);
 });
 
 test('automatically sends Next. after an empty assistant turn', async (t) => {
@@ -983,32 +970,52 @@ test('lists topics and returns a topic day with segments and diary', async (t) =
   t.after(() => model.close());
   const { app, frameRoot } = await tempApp(t, model.url);
   const today = diaryDateKey(new Date());
-  mkdirSync(join(frameRoot, 'topic', 'remotion'), { recursive: true });
-  mkdirSync(join(frameRoot, 'topic', 'deepseek-workspace'), { recursive: true });
+  mkdirSync(join(frameRoot, 'memory', 'segment'), { recursive: true });
   writeFileSync(
-    join(frameRoot, 'topic', 'remotion', `${today}-09-00.md`),
+    join(frameRoot, 'memory', 'segment', `${today}-09-00.md`),
     'remotion 日记段落。\n',
     'utf8',
   );
   writeFileSync(
-    join(frameRoot, 'topic', 'remotion', `${today}-09-30.md`),
+    join(frameRoot, 'memory', 'segment', `${today}-09-30.md`),
     'remotion 第二段记忆。\n',
     'utf8',
   );
   writeFileSync(
-    join(frameRoot, 'topic', 'remotion', 'main.md'),
-    '# 工作区 Remotion 环境\n\n- 关键记忆条目\n',
+    join(frameRoot, 'memory', 'segment', `${today}-10-00.md`),
+    'workspace 日记段落。\n',
     'utf8',
   );
   writeFileSync(
-    join(frameRoot, 'topic', 'deepseek-workspace', `${today}-10-00.md`),
-    'workspace 日记段落。\n',
+    join(frameRoot, 'memory', 'remotion.md'),
+    '# 工作区 Remotion 环境\n\n- 关键记忆条目\n',
     'utf8',
   );
 
   await postChat(app, 'remotion 第一次');
   await postChat(app, 'workspace 切换一下');
   await postChat(app, 'remotion 第二次');
+
+  const view = await conversation(app);
+  const remotionFiles = [`${today}-09-00.md`, `${today}-09-30.md`];
+  const db = new DatabaseSync(app.config.conversationDbPath);
+  try {
+    const segments = view.segments as Array<{ id: string; topicSlug: string }>;
+    let remotionIndex = 0;
+    for (const segment of segments) {
+      const file =
+        segment.topicSlug === 'remotion'
+          ? (remotionFiles[remotionIndex++] as string)
+          : `${today}-10-00.md`;
+      db.prepare('UPDATE segments SET memory_file = ?, topics_json = ? WHERE id = ?').run(
+        file,
+        JSON.stringify([segment.topicSlug]),
+        segment.id,
+      );
+    }
+  } finally {
+    db.close();
+  }
 
   const topics = (await (await fetch(`${app.url}/api/topics`)).json()) as {
     topics: Array<{ slug: string; name: string; diaryDays: number }>;
@@ -1123,7 +1130,7 @@ test('backfills a missing diary for a conversation day', async (t) => {
     const send = (value: unknown): void => {
       response.write(`data: ${JSON.stringify(value)}\n\n`);
     };
-    if (lastUser.includes('Organize the topic segment below')) {
+    if (lastUser.includes('Organize the segment below')) {
       if (!messages.some((message) => message.role === 'tool')) {
         send({
           choices: [
@@ -1186,10 +1193,11 @@ test('backfills a missing diary for a conversation day', async (t) => {
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  const topicDir = join(frameRoot, 'topic', 'remotion');
-  const names = readdirSync(topicDir).filter((name) => name.endsWith('.md'));
+  const segmentDir = join(frameRoot, 'memory', 'segment');
+  const names = readdirSync(segmentDir).filter((name) => name.endsWith('.md'));
   assert.equal(names.length > 0, true);
   assert.ok(
-    names.some((name) => readFileSync(join(topicDir, name), 'utf8').includes('补写的日记内容')),
+    names.some((name) => readFileSync(join(segmentDir, name), 'utf8').includes('补写的日记内容')),
   );
+  assert.match(readFileSync(join(frameRoot, 'memory', 'remotion.md'), 'utf8'), /补写记忆/);
 });

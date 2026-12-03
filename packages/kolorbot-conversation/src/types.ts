@@ -17,10 +17,14 @@ export interface Topic {
 export interface Segment {
   id: string;
   topicSlug: string;
+  /** Primary topic first, then every other topic this segment touches. */
+  topics: string[];
   startedAt: string;
   endedAt: string | null;
   /** Hash of AI.md when the segment last received `<system-memory>`. */
   memorySignature: string;
+  /** Filename under memory/segment/, once the segment has been organized. */
+  memoryFile?: string;
 }
 
 /** A stored message with its topic/segment metadata. */

@@ -34,19 +34,12 @@ import {
   buildSelfTellMessage,
   buildSelfUpdateMessage,
   diaryDateKey,
-  findLatestDiarySection,
   formatLastMessageBlock,
   formatTopicMemoryBlock,
   isDiaryCommand,
   isSelfUpdateCommand,
-  memorySignature,
   personaSignature,
-  readDiaryEntries,
-  readDiaryTopicSection,
-  readAllTopicMemoryFilesForDate,
-  readTopicMemoryForDate,
-  readTopicMemoryFiles,
-  readTopicMemoryRecordsForDate,
+  readSegmentMemoryFiles,
   readTopicMemory,
   selfTellInfo,
 } from 'kolorbot-memory';
@@ -77,20 +70,41 @@ function diaryTopicMatches(topicName: string, sectionTopic: string): boolean {
   return sectionTopic.trim() === topicName.trim();
 }
 
-/** Local days on which this topic was actually discussed. */
-function topicSegmentDates(segments: ReadonlyArray<{ topicSlug: string; startedAt: string }>, slug: string): string[] {
+/** Local days on which this topic was actually discussed (primary or related). */
+function topicSegmentDates(
+  segments: ReadonlyArray<{ topicSlug: string; topics?: string[]; startedAt: string }>,
+  slug: string,
+): string[] {
   return [
     ...new Set(
       segments
-        .filter((segment) => segment.topicSlug === slug)
+        .filter((segment) => segment.topicSlug === slug || segment.topics?.includes(slug) === true)
         .map((segment) => diaryDateKey(new Date(segment.startedAt))),
     ),
   ].sort();
 }
 
-/** Local days on which this topic has a timestamped memory file. */
-function topicDiaryDates(workspace: string, topicSlug: string): string[] {
-  return [...new Set(readTopicMemoryFiles(workspace, topicSlug).map((file) => file.date))].sort();
+/** Local days with a segment memory file that involves this topic. */
+function topicMemoryDates(
+  segments: ReadonlyArray<{
+    topicSlug: string;
+    topics?: string[];
+    startedAt: string;
+    memoryFile?: string;
+  }>,
+  slug: string,
+): string[] {
+  return [
+    ...new Set(
+      segments
+        .filter(
+          (segment) =>
+            segment.memoryFile !== undefined &&
+            (segment.topicSlug === slug || segment.topics?.includes(slug) === true),
+        )
+        .map((segment) => diaryDateKey(new Date(segment.startedAt))),
+    ),
+  ].sort();
 }
 /** Default quiet period before the automatic diary turn. */
 const DEFAULT_DIARY_IDLE_MS = 10 * 60 * 1000;
@@ -101,7 +115,7 @@ const DEFAULT_DIARY_IDLE_MS = 10 * 60 * 1000;
 const KOLOR_SYSTEM_PROMPT = [
   DEFAULT_SYSTEM_PROMPT,
   '',
-  'The conversation is organized into topics. list_topics, read_today_memory, read_topic_memory and read_diary are available for reading. write_diary, write_topic and write_topic_note are only enabled during an explicit memory turn; in ordinary chat, do not write diary entries or topic memory files.',
+  'The conversation is organized into topics. get-day-do, get-topic-do and get-topic-list are available for reading. write_topic is available; write_topic_note is only enabled during an explicit memory turn; in ordinary chat, do not write segment memory or topic main files.',
   'Finish what you start: do not end a turn with a promise to do something later, and do not stop after a plan or a partial implementation. Keep calling tools and verifying until the task is actually done, then report briefly. Only stop early when you need information or permission from the user.',
 ].join('\n');
 
@@ -295,9 +309,9 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     toolsForSession: () =>
       createDiaryTools({
         store: store.store,
-        diaryDir: memory.diaryDir,
         workspace: config.agentRoot,
         currentTopicSlug: () => toolsTopicOverride ?? store.current().topic.slug,
+        currentSegmentId: () => store.current().segment.id,
         writeEnabled: () => diaryWriteAllowed,
       }),
     kolorFrame: {
@@ -314,6 +328,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
 
   /** Topic/write state for the isolated diary worker (one job at a time). */
   let diaryJobTopic: string | undefined;
+  let diaryJobSegmentId: string | undefined;
   let diaryJobWrite = false;
   let diaryJobWriteAt: Date | undefined;
   const diaryPool = new AgentPool({
@@ -322,9 +337,9 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     toolsForSession: () =>
       createDiaryTools({
         store: store.store,
-        diaryDir: memory.diaryDir,
         workspace: config.agentRoot,
         currentTopicSlug: () => diaryJobTopic ?? store.current().topic.slug,
+        currentSegmentId: () => diaryJobSegmentId,
         writeEnabled: () => diaryJobWrite,
         writeAt: () => diaryJobWriteAt,
       }),
@@ -491,6 +506,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       const topicNames = new Map(
         store.store.listTopics().map((topic) => [topic.slug, topic.name]),
       );
+      const segmentFiles = readSegmentMemoryFiles(config.agentRoot);
       const segments = store.store
         .listSegments()
         .filter((segment) => diaryDateKey(new Date(segment.startedAt)) === date)
@@ -499,16 +515,29 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
           id: segment.id,
           topicSlug: segment.topicSlug,
           topicName: topicNames.get(segment.topicSlug) ?? segment.topicSlug,
+          topics: segment.topics,
+          memoryFile: segment.memoryFile,
           startedAt: segment.startedAt,
           endedAt: segment.endedAt,
           messages: store.store.segmentMessages(segment.id),
         }));
-      const memories = readAllTopicMemoryFilesForDate(config.agentRoot, date).map((record) => ({
-        topicSlug: record.topicSlug,
-        topicName: topicNames.get(record.topicSlug) ?? record.topicSlug,
-        time: record.time,
-        content: record.content,
-      }));
+      const memories = segments
+        .map((segment) => {
+          if (segment.memoryFile === undefined) return undefined;
+          const file = segmentFiles.find(
+            (entry) => entry.name === segment.memoryFile?.replace(/\.md$/, ''),
+          );
+          if (file === undefined) return undefined;
+          return {
+            topicSlug: segment.topicSlug,
+            topicName: topicNames.get(segment.topicSlug) ?? segment.topicSlug,
+            topics: segment.topics,
+            time: file.time,
+            content: file.content,
+          };
+        })
+        .filter((memory) => memory !== undefined)
+        .sort((left, right) => left.time.localeCompare(right.time));
       sendJson(response, 200, { date, segments, memories });
       return;
     }
@@ -520,7 +549,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       const diaryCounts = new Map<string, Set<string>>();
       for (const topic of topics) {
         conversationDates.set(topic.slug, new Set(topicSegmentDates(segments, topic.slug)));
-        diaryCounts.set(topic.slug, new Set(topicDiaryDates(config.agentRoot, topic.slug)));
+        diaryCounts.set(topic.slug, new Set(topicMemoryDates(segments, topic.slug)));
       }
       sendJson(response, 200, {
         topics: topics.map((topic) => ({
@@ -554,31 +583,38 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       const date = topicDayMatch[2] as string;
       const topic = store.store.topic(slug);
       if (topic === undefined) throw new HttpError(404, 'unknown topic');
-      const segments = store.store
+      const topicSegments = store.store
         .listSegments()
         .filter(
           (segment) =>
             segment.topicSlug === slug &&
             diaryDateKey(new Date(segment.startedAt)) === date,
         )
-        .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
-        .map((segment) => ({
-          id: segment.id,
-          startedAt: segment.startedAt,
-          endedAt: segment.endedAt,
-          messages: store.store.segmentMessages(segment.id),
-        }));
-      const records = readTopicMemoryRecordsForDate(config.agentRoot, topic.slug, date);
-      const diary = records
-        .map((record, index) => {
-          const segment = segments[index];
-          let time = record.time;
-          if (segment !== undefined) {
-            const at = new Date(segment.startedAt);
-            time = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
-          }
-          return `### 片段 ${index + 1} · ${time}\n\n${record.content.trim()}`;
+        .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+      const segments = topicSegments.map((segment) => ({
+        id: segment.id,
+        startedAt: segment.startedAt,
+        endedAt: segment.endedAt,
+        messages: store.store.segmentMessages(segment.id),
+      }));
+      const segmentFiles = readSegmentMemoryFiles(config.agentRoot);
+      const records = topicSegments
+        .map((segment) => {
+          if (segment.memoryFile === undefined) return undefined;
+          const file = segmentFiles.find(
+            (entry) => entry.name === segment.memoryFile?.replace(/\.md$/, ''),
+          );
+          return file === undefined ? undefined : { segment, content: file.content, time: file.time };
         })
+        .filter(
+          (record): record is { segment: (typeof topicSegments)[number]; content: string; time: string } =>
+            record !== undefined,
+        );
+      const diary = records
+        .map(
+          (record, index) =>
+            `### 片段 ${index + 1} · ${record.time}\n\n${record.content.trim()}`,
+        )
         .join('\n\n---\n\n');
       sendJson(response, 200, {
         topic,
@@ -595,8 +631,9 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       const slug = decodeURIComponent(topicCalendarMatch[1] as string);
       const topic = store.store.topic(slug);
       if (topic === undefined) throw new HttpError(404, 'unknown topic');
-      const dates = topicSegmentDates(store.store.listSegments(), slug);
-      const diaryDates = topicDiaryDates(config.agentRoot, topic.slug);
+      const allSegments = store.store.listSegments();
+      const dates = topicSegmentDates(allSegments, slug);
+      const diaryDates = topicMemoryDates(allSegments, topic.slug);
       const byMonth = new Map<string, string[]>();
       for (const date of dates) {
         const month = date.slice(0, 7);
@@ -1405,18 +1442,10 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     const persona = memory.self().content;
     const signature = personaSignature(persona);
     if (count === 0 || input.segment.memorySignature !== signature) {
-      const records = readTopicMemoryFiles(config.agentRoot, input.topic.slug);
-      const latestRecord = records.at(-1);
       const memoryBlock = formatTopicMemoryBlock({
         persona,
         topicName: input.topic.name,
         topicContent: readTopicMemory(config.agentRoot, input.topic.slug),
-        ...(latestRecord === undefined
-          ? {}
-          : {
-              recordName: latestRecord.path.split(/[\\/]/).at(-1),
-              recordContent: latestRecord.content,
-            }),
       });
       if (memoryBlock !== '') blocks.push(memoryBlock);
       store.store.setSegmentMemorySignature(input.segment.id, signature);
@@ -1864,7 +1893,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
    */
   async function organizeDiary(
     slug: string,
-    segments: Array<{ id: string; topicSlug: string; startedAt: string }>,
+    segment: { id: string; topicSlug: string; startedAt: string },
     targetDate?: string,
   ): Promise<void> {
     const topic = store.store.topic(slug);
@@ -1873,38 +1902,40 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       options.logger?.('skipped the diary turn: no topic or no model');
       return;
     }
-    const transcripts = segments.map((segment) => ({
-      topicName: topic.name,
-      topicSlug: segment.topicSlug,
-      startedAt: segment.startedAt,
-      messages: store.store.segmentMessages(segment.id).map((message) => ({
-        role: message.role,
-        content: typeof message.content === 'string' ? message.content : '',
-      })),
-    }));
+    const transcripts = [
+      {
+        topicName: topic.name,
+        topicSlug: segment.topicSlug,
+        startedAt: segment.startedAt,
+        messages: store.store.segmentMessages(segment.id).map((message) => ({
+          role: message.role,
+          content: typeof message.content === 'string' ? message.content : '',
+        })),
+      },
+    ];
     const message = buildTopicDiaryMessage(
       new Date(),
       transcripts,
       targetDate === undefined ? {} : { targetDate },
     );
-    const sectionDate = targetDate ?? diaryDateKey(new Date());
     const agentId = `diary-${randomUUID()}`;
-    const lastMessageAt = store.store.lastMessageAt(segments[segments.length - 1]!.id);
+    const lastMessageAt = store.store.lastMessageAt(segment.id);
     diaryJobWriteAt = lastMessageAt === undefined ? new Date() : new Date(lastMessageAt);
     diaryJobTopic = slug;
+    diaryJobSegmentId = segment.id;
     diaryJobWrite = true;
     try {
       await diaryPool.ensureSignature();
       const agent = await diaryPool.get(agentId, [], target);
       // Drain the turn. The diary agent's context is thrown away afterwards;
-      // only its file writes (diary/topic memory) survive.
+      // only the segment and topic memory writes survive.
       for await (const _event of agent.stream(message)) {
         // No UI/SSE consumer for this isolated turn.
       }
-      if (readTopicMemoryForDate(config.agentRoot, topic.slug, sectionDate) !== '') {
-        store.store.markDiaryWritten(segments.map((segment) => segment.id));
+      if (store.store.segment(segment.id)?.memoryFile !== undefined) {
+        store.store.markDiaryWritten([segment.id]);
       } else {
-        options.logger?.('the diary agent finished without appending anything');
+        options.logger?.('the diary agent finished without writing a segment file');
       }
     } catch (error) {
       options.logger?.('diary worker failed', error);
@@ -1912,6 +1943,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       diaryJobWrite = false;
       diaryJobWriteAt = undefined;
       diaryJobTopic = undefined;
+      diaryJobSegmentId = undefined;
       await diaryPool.disposeSession(agentId);
     }
   }
@@ -1929,7 +1961,10 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     if (fresh.length === 0) return Promise.resolve();
     options.logger?.(`queued diary for ${slug}: ${fresh.map((segment) => segment.id).join(', ')}`);
     for (const segment of fresh) diaryScheduled.add(segment.id);
-    const job = diaryQueue.then(() => organizeDiary(slug, fresh, targetDate));
+    let job: Promise<void> = Promise.resolve();
+    for (const segment of fresh) {
+      job = job.then(() => organizeDiary(slug, segment, targetDate));
+    }
     diaryQueue = job.catch((error: unknown) => {
       options.logger?.('diary queue failed', error);
     });

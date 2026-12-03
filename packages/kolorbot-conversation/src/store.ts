@@ -22,9 +22,11 @@ interface TopicRow {
 interface SegmentRow {
   id: string;
   topic_slug: string;
+  topics_json: string;
   started_at: string;
   ended_at: string | null;
   memory_signature: string;
+  memory_file: string | null;
 }
 
 interface MessageRow {
@@ -83,9 +85,11 @@ export class ConversationStore {
       CREATE TABLE IF NOT EXISTS segments (
         id TEXT PRIMARY KEY,
         topic_slug TEXT NOT NULL,
+        topics_json TEXT NOT NULL DEFAULT '[]',
         started_at TEXT NOT NULL,
         ended_at TEXT,
         memory_signature TEXT NOT NULL DEFAULT '',
+        memory_file TEXT,
         diary_at TEXT
       );
       CREATE TABLE IF NOT EXISTS messages (
@@ -108,6 +112,12 @@ export class ConversationStore {
     }>;
     if (!columns.some((column) => column.name === 'diary_at')) {
       this.#db.exec('ALTER TABLE segments ADD COLUMN diary_at TEXT');
+    }
+    if (!columns.some((column) => column.name === 'topics_json')) {
+      this.#db.exec("ALTER TABLE segments ADD COLUMN topics_json TEXT NOT NULL DEFAULT '[]'");
+    }
+    if (!columns.some((column) => column.name === 'memory_file')) {
+      this.#db.exec('ALTER TABLE segments ADD COLUMN memory_file TEXT');
     }
   }
 
@@ -180,10 +190,11 @@ export class ConversationStore {
   }
 
   /** Close the current segment (if any) and start a fresh one. */
-  startSegment(topicSlug: string, memorySignature = ''): Segment {
+  startSegment(topicSlug: string, memorySignature = '', topics: readonly string[] = [topicSlug]): Segment {
     if (this.topic(topicSlug) === undefined) {
       throw new KolorStateError(`unknown topic "${topicSlug}"`);
     }
+    const normalizedTopics = normalizeSegmentTopics(topics, topicSlug);
     const now = new Date().toISOString();
     this.#db
       .prepare('UPDATE segments SET ended_at = ? WHERE ended_at IS NULL')
@@ -191,15 +202,22 @@ export class ConversationStore {
     const segment: Segment = {
       id: `seg_${randomUUID().replaceAll('-', '').slice(0, 16)}`,
       topicSlug,
+      topics: normalizedTopics,
       startedAt: now,
       endedAt: null,
       memorySignature,
     };
     this.#db
       .prepare(
-        'INSERT INTO segments (id, topic_slug, started_at, ended_at, memory_signature) VALUES (?, ?, ?, NULL, ?)',
+        'INSERT INTO segments (id, topic_slug, topics_json, started_at, ended_at, memory_signature) VALUES (?, ?, ?, ?, NULL, ?)',
       )
-      .run(segment.id, segment.topicSlug, segment.startedAt, segment.memorySignature);
+      .run(
+        segment.id,
+        segment.topicSlug,
+        JSON.stringify(segment.topics),
+        segment.startedAt,
+        segment.memorySignature,
+      );
     this.touchTopic(topicSlug, new Date(now));
     return segment;
   }
@@ -210,8 +228,8 @@ export class ConversationStore {
       throw new KolorStateError(`unknown topic "${topicSlug}"`);
     }
     this.#db
-      .prepare('UPDATE segments SET topic_slug = ?, memory_signature = ? WHERE id = ?')
-      .run(topicSlug, '', segmentId);
+      .prepare('UPDATE segments SET topic_slug = ?, topics_json = ?, memory_signature = ? WHERE id = ?')
+      .run(topicSlug, JSON.stringify([topicSlug]), '', segmentId);
   }
 
   /** Delete a topic row when no segment references it any more. */
@@ -225,6 +243,26 @@ export class ConversationStore {
     this.#db
       .prepare('UPDATE segments SET memory_signature = ? WHERE id = ?')
       .run(signature, segmentId);
+  }
+
+  /** Record every topic this segment touches; the primary topic always stays first. */
+  setSegmentTopics(segmentId: string, topics: readonly string[]): string[] {
+    const row = this.#db
+      .prepare('SELECT topic_slug FROM segments WHERE id = ?')
+      .get(segmentId) as { topic_slug?: string } | undefined;
+    if (row?.topic_slug === undefined) throw new KolorStateError(`unknown segment "${segmentId}"`);
+    const normalized = normalizeSegmentTopics(topics, row.topic_slug);
+    this.#db
+      .prepare('UPDATE segments SET topics_json = ? WHERE id = ?')
+      .run(JSON.stringify(normalized), segmentId);
+    return normalized;
+  }
+
+  /** Store the memory/segment filename once a segment has been organized. */
+  setSegmentMemoryFile(segmentId: string, file: string): void {
+    this.#db
+      .prepare('UPDATE segments SET memory_file = ? WHERE id = ?')
+      .run(file, segmentId);
   }
 
   // ---------- messages ----------
@@ -402,10 +440,33 @@ function toSegment(row: SegmentRow): Segment {
   return {
     id: row.id,
     topicSlug: row.topic_slug,
+    topics: parseSegmentTopics(row.topics_json, row.topic_slug),
     startedAt: row.started_at,
     endedAt: row.ended_at,
     memorySignature: row.memory_signature,
+    ...(row.memory_file === null ? {} : { memoryFile: row.memory_file }),
   };
+}
+
+function parseSegmentTopics(value: string, primary: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    parsed = [];
+  }
+  return normalizeSegmentTopics(Array.isArray(parsed) ? parsed : [], primary);
+}
+
+function normalizeSegmentTopics(topics: readonly unknown[], primary: string): string[] {
+  const out: string[] = [];
+  for (const value of [primary, ...topics]) {
+    if (typeof value !== 'string') continue;
+    const slug = value.trim();
+    if (slug === '' || out.includes(slug)) continue;
+    out.push(slug);
+  }
+  return out;
 }
 
 function toMessage(row: MessageRow): StoredMessage {
