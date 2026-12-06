@@ -1,21 +1,17 @@
-import { createHash } from 'node:crypto';
+﻿import { createHash } from 'node:crypto';
 import {
   KolorAgent,
   type AgentMessage,
   type KolorEvent,
   type KolorFrameOptions,
-  type McpServerConfig,
-  type McpServerStatus,
   type ToolDefinition,
 } from 'kolorbot-agent-loop';
 import type { ModelTarget } from './providers.js';
 
 export interface AgentPoolOptions {
-  /** Current MCP configuration; called when an agent is created. */
-  mcpConfigs: () => McpServerConfig[];
   /** Built-in frame tools settings (workspace + skills root). */
   kolorFrame?: KolorFrameOptions;
-  /** Extra local tools for each newly created agent (topic diary tools). */
+  /** Extra local tools for each newly created agent. */
   toolsForSession?: () => ToolDefinition[];
   /** System prompt for every agent (defaults to the agent-loop one). */
   systemPrompt?: string;
@@ -26,31 +22,24 @@ export interface AgentPoolOptions {
 /**
  * One live `KolorAgent` per web session.
  *
- * Keeping agents alive preserves MCP connections and tool registries between
- * turns. Context is synchronised from the session store before every turn, so
- * imported/edited contexts and restarts behave predictably. When the selected
- * model changes, that session's agent is rebuilt against the new provider.
+ * Keeping agents alive preserves tool registries between turns. Context is
+ * synchronised from the session store before every turn, so imported/edited
+ * contexts and restarts behave predictably. When the selected model changes,
+ * that session's agent is rebuilt against the new provider.
  */
 export class AgentPool {
   readonly #options: AgentPoolOptions;
   readonly #agents = new Map<string, KolorAgent>();
   readonly #pending = new Map<string, Promise<KolorAgent>>();
   readonly #targets = new Map<string, string>();
-  #signature: string;
-  #lastMcpStatus: McpServerStatus[] = [];
 
   constructor(options: AgentPoolOptions) {
     this.#options = options;
-    this.#signature = JSON.stringify(options.mcpConfigs());
   }
 
-  /** Reconnect everything when the MCP configuration changed. Returns true when it did. */
+  /** Compatibility no-op for callers that used to refresh connections. */
   async ensureSignature(): Promise<boolean> {
-    const next = JSON.stringify(this.#options.mcpConfigs());
-    if (next === this.#signature) return false;
-    this.#signature = next;
-    await this.invalidate();
-    return true;
+    return false;
   }
 
   async get(sessionId: string, context: AgentMessage[], target: ModelTarget): Promise<KolorAgent> {
@@ -82,7 +71,6 @@ export class AgentPool {
         apiProtocol: target.apiProtocol,
         ...(target.vendor === undefined ? {} : { apiVendor: target.vendor }),
         agentId: sessionId,
-        mcpServers: this.#options.mcpConfigs(),
         ...(this.#options.systemPrompt === undefined
           ? {}
           : { systemPrompt: this.#options.systemPrompt }),
@@ -102,7 +90,6 @@ export class AgentPool {
       .then((agent) => {
         this.#agents.set(sessionId, agent);
         this.#targets.set(sessionId, signature);
-        this.#lastMcpStatus = [...agent.mcpServers];
         return agent;
       })
       .finally(() => {
@@ -127,7 +114,7 @@ export class AgentPool {
     await agent?.dispose();
   }
 
-  /** Dispose every live agent (used after MCP changes and on shutdown). */
+  /** Dispose every live agent (used on shutdown). */
   async invalidate(): Promise<void> {
     const pending = [...this.#pending.values()];
     if (pending.length > 0) await Promise.allSettled(pending);
@@ -138,37 +125,12 @@ export class AgentPool {
     await Promise.allSettled(agents.map((agent) => agent.dispose()));
   }
 
-  /**
-   * Close one MCP server and reconnect it across every live agent.
-   *
-   * Returns the last attach status, or `undefined` when the server is not in
-   * the current configuration.
-   */
-  async restartMcpServer(name: string): Promise<McpServerStatus | undefined> {
-    if (this.#options.mcpConfigs().every((server) => server.name !== name)) return undefined;
-    let status: McpServerStatus | undefined;
-    for (const agent of this.#agents.values()) {
-      const result = await agent.restartMcpServer(name);
-      if (result !== undefined) status = result;
-    }
-    if (status !== undefined) {
-      const index = this.#lastMcpStatus.findIndex((entry) => entry.name === name);
-      if (index >= 0) this.#lastMcpStatus[index] = status;
-      else this.#lastMcpStatus.push(status);
-    }
-    return status;
-  }
-
   async close(): Promise<void> {
     await this.invalidate();
   }
 
   get size(): number {
     return this.#agents.size;
-  }
-
-  get mcpStatus(): readonly McpServerStatus[] {
-    return this.#lastMcpStatus;
   }
 
   #syncContext(agent: KolorAgent, context: AgentMessage[]): void {

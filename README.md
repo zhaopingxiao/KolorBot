@@ -14,7 +14,7 @@ KolorBot 是一个 Node.js 智能体（agent）运行时，带本地 Web 聊天�
 - **`kolorbot-conversation`** — 单对话存储：SQLite 里的 topics / segments / messages；切换话题会新建 segment，模型上下文只取当前 segment。
 - **`kolorbot-skills`** — 技能发现：读取技能目录的 Claude 标准 `SKILL.md`，生成 `<system-skills>` 列表。
 - **`kolorbot-memory`** — 记忆：AI.md 设定、时间戳话题记忆文件、`<system-memory>` / `<system-last-message>` 注入块。
-- **`kolorbot-web`** — Web UI + HTTP API：聊天、话题判定、模型提供商、技能/MCP、话题记忆、心跳。
+- **`kolorbot-web`** — Web UI + HTTP API：聊天、话题判定、模型提供商、技能/Do、话题记忆、心跳。
 
 **话题规则**：每条用户消息都会先经过一次轻量话题判定（continue / switch / new）。切换话题时 UI 插入话题分割线，模型上下文从空开始，并在第一条消息里注入：
 
@@ -23,7 +23,7 @@ KolorBot 是一个 Node.js 智能体（agent）运行时，带本地 Web 聊天�
 
 同一话题后续消息不重复注入，只有 AI.md 变更时才重新发送。心跳是内置的定时任务：默认在上一次心跳或用户任务完成后 50 分钟运行。
 
-只要传入 `apiUrl`、`apiModelName`、`apiKey` 就能跑；工具既可以在进程内注册，也可以来自任意 MCP 服务器。KolorFrame 的本地工具由 agent-loop 默认注册，所以不配置 MCP 时 AI 也有文件/bash/技能能力。
+只要传入 `apiUrl`、`apiModelName`、`apiKey` 就能跑；工具由 agent-loop 本地注册，do 技能也可以在进程内注册命令。KolorFrame 的本地工具由 agent-loop 默认注册，AI 始终有文件/bash/技能能力。
 
 ## 目录
 
@@ -34,10 +34,10 @@ kolorbot/
 ├── docs/web-ui.png              # 聊天截图
 ├── docs/models.png              # 模型提供商截图
 ├── docs/memory.png              # 记忆（设定 + 话题记忆）截图
-├── docs/skills.png              # 技能面板（含 MCP 标识与详情）
+├── docs/skills.png              # 技能面板（含 Do 标识与详情）
 ├── docs/tool-call.png           # 工具调用详情截图
 ├── docs/mobile.png              # 移动端抽屉截图
-├── inner/skills/browseruse/     # 内置技能：带 MCP 的无头浏览器（实时画面 + WebMCP）
+├── inner/skills/browseruse/     # 内置 do 技能：无头浏览器（实时画面 + WebMCP）
 ├── packages/
 │   ├── kolorbot-agent-loop/     # 主循环 + src/frame/（KolorFrame 工具）
 │   ├── kolorbot-conversation/   # topics / segments / messages（单对话）
@@ -62,7 +62,7 @@ kolorbot/
 ```bash
 pnpm install
 pnpm build
-pnpm test      # 137 个测试
+pnpm test      # 133 个测试
 pnpm demo      # 完全离线：本地假模型 + 本地工具
 ```
 
@@ -132,15 +132,15 @@ npm run web -- --host 0.0.0.0
 - 设定：侧栏底部 agent 卡片的「⋯」→「设定」管理 AI.md，可用 `/self-md-update` / `/self-md-tell …` 创建或更新；页面不再显示日记项。
 - 输入框输入 `/` 会弹出指令补全（`/self-md-update`、`/self-md-tell`、`/update-daily-memory`），点击自动填充。
 - 技能：侧栏「技能」查看 Kolorbot Skill 和通用 Agent Skills；Agent Skill 在左下角智能体卡片的「⋯」里。每个话题的第一条消息会带 `<system-skills>`，AI 用 `skills(id)` 工具读详情。
-- 技能里的 MCP：有 MCP 的技能在列表里带一个 **MCP** 标识，点开技能详情就能看到它通过 `kolor.json` 声明的所有 MCP 服务器（名称 + transport）；**每个服务器旁边有「刷新」按钮，点击会关闭该 MCP 服务器并重新连接**。
+- 技能里的 Do：带 `do.mjs` 的技能在列表里显示 **Do** 标识，AI 会得到 `<skill_id>_do` 工具；点开技能详情查看 SKILL.md。
 - 聊天：流式输出、工具调用卡片（**默认折叠**，点开看参数 / 结果 / 状态）、停止按钮、思考时的三个点。运行中继续输入并按 Enter 会先排队，等这一轮结束后自动发出。每次工具调用前后的文字各自成段；AI 回复**边出边渲染 Markdown**。
 - 断线不丢回答：一轮对话在服务端跑，关闭标签页、刷新、切网都只是断开镜像；回来时从服务端缓冲回放整轮。同一时间只允许一轮，重复发送返回 409。
 - 跟随滚动：只有离消息列表底部**一行字以内**时才自动拉到底；往上翻读历史时不会被拽走。
-- 内置工具：`read_file` / `write_file` / `list_files` / `bash` / `read_bash_output` / `stop_bash` / `skills` / `read_image` 由 agent-loop 直接注册；话题记忆另有 `get-topic-list` / `get-day-do` / `get-topic-do` / `write_topic_note` / `write_topic`。额外 MCP 只能写在技能目录的 `kolor.json` 里。
+- 内置工具：`read_file` / `write_file` / `list_files` / `bash` / `read_bash_output` / `stop_bash` / `skills` / `read_image` 由 agent-loop 直接注册；话题记忆另有 `get-topic-list` / `get-day-do` / `get-topic-do` / `write_topic_note` / `write_topic`；do 技能会额外注册 `<skill_id>_do` 工具。
 
 | 环境变量 | 默认值 | 作用 |
 | --- | --- | --- |
-| `DEEPSEEK_API_KEY` / `KOLOR_API_KEY` | 空 | ① 给 `kolor.json` 里的 `${DEEPSEEK_API_KEY}` 占位符用（搜索技能）；② 显式环境变量回退的一部分 |
+| `DEEPSEEK_API_KEY` / `KOLOR_API_KEY` | 空 | ① 给 do 搜索技能使用；② 显式环境变量回退的一部分 |
 | `KOLOR_API_URL` | 空 | 显式环境变量回退的 endpoint；不设就没有任何默认模型 |
 | `KOLOR_API_MODEL` | 空 | 显式环境变量回退的模型名；不设就没有任何默认模型 |
 | `KOLOR_WEB_HOST` / `KOLOR_WEB_PORT` | `127.0.0.1` / `3399` | 监听地址与端口；显式设置端口时不回退 |
@@ -151,7 +151,7 @@ npm run web -- --host 0.0.0.0
 | `KOLOR_SKILLS_DIR` | `~/.agents/skills` | 通用 Agent Skills（Claude 标准） |
 | `KOLOR_USER_SKILLS_DIR` | `<home>/agent/skills` | Agent Skill（默认 `~/.kolorbot/agent/skills`） |
 | `KOLOR_BUILTIN_SKILLS_DIR` | `<repo>/inner/skills` | 内置技能（UI 归入 Kolorbot Skill） |
-| `BROWSERUSE_VIEW_PORT` | `9223` | browseruse 技能实时画面的端口（经 `kolor.json` 的 `${VAR}` 注入技能进程） |
+| `BROWSERUSE_VIEW_PORT` | `9223` | browseruse 技能实时画面的端口 |
 | `BROWSERUSE_HEADLESS` | `true` | browseruse 技能用 `false` 时显示真实浏览器窗口 |
 
 > `KOLOR_API_URL`、`KOLOR_API_MODEL`、`DEEPSEEK_API_KEY` **三个都设置**时，才会出现「环境变量 · 模型」这个回退项；只设置 key 不会自动补 deepseek 端点。
@@ -238,61 +238,54 @@ const writeFile = defineTool({
 | `toolTimeoutMs` | `120000` | 单个工具默认超时（bash 单独放宽到 10 分钟） |
 | `requestTimeoutMs` | `300000` | 单次模型请求超时 |
 | `maxToolResultChars` | `100000` | 工具输出截断阈值 |
-| `mcpServers` | `[]` | MCP 服务器列表 |
-| `mcpDefaultConcurrency` | `parallel` | MCP 工具默认并发模式 |
-| `mcpConnectTimeoutMs` | `20000` | MCP 握手 / `tools/list` 超时 |
 | `agentId` | `kolor-agent` | 事件与工具上下文中的 agent 标识 |
 
-## MCP 与内置工具
+## Do 技能与内置工具
 
-MCP 三种传输都支持：
+技能可以在服务器进程内注册命令，AI 会得到一个 `<skill_id>_do` 工具：
 
-```ts
-mcpServers: [
-  { name: 'fs', command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '.'] },
-  { name: 'remote', transport: 'http', url: 'https://example.com/mcp', headers: { authorization: 'Bearer …' } },
-  { name: 'legacy', transport: 'sse', url: 'https://example.com/sse' },
-]
+```text
+<skill_id>_do({ command: "search", args: { query: "..." } })
 ```
 
-工具名会变成 `mcp__<server>__<tool>`（例如 `calc` → `mcp__calc__add`）。单个服务器连不上不会让 agent 启动失败：`agent.mcpServers` 记录 `ok: false` 和原因，同时发出 `mcp/error` 事件。
+- `command`：技能通过 `api.command(name, handler)` 注册的命令名
+- `args`：原样作为 JSON 对象传给 handler
+- 每个带 `do.mjs` 的技能只注册一个工具；没有注册任何命令的技能不会出现
+- 技能代码是本地可信代码，加载/执行都在 `kolorbot-web` 进程内
 
-KolorFrame 不是 MCP，也不额外启动进程：`KolorAgent` 默认把 `read_file`、`write_file`、`list_files`、`bash`、`skills` 注册成本地工具，工作区由 `kolorFrame.root` 指定（Web 默认 `~/.kolorbot/agent/workspace`）。传 `kolorFrame: false` 可以关闭。
+### 编写 do 技能
 
-### 在 skill 里声明 MCP
+在技能目录放 `do.mjs`：
 
-Web 不再维护单独的 `mcp.json`。额外 MCP 写在技能目录的 `kolor.json`：
-
-```md
-~/.agents/skills/github/
+```text
+~/.kolorbot/skills/my-skill/
 ├── SKILL.md
-└── kolor.json
+└── do.mjs
 ```
 
-```json
-{
-  "mcpServers": {
-    "github": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-github"],
-      "env": { "GITHUB_TOKEN": "..." }
-    },
-    "browser": {
-      "type": "http",
-      "url": "https://example.com/mcp",
-      "headers": { "Authorization": "Bearer ..." }
-    }
-  }
+```js
+export async function activate(api) {
+  api.command('search', async (args) => {
+    return `query: ${args.query}`;
+  }, { description: 'Search the web' });
+
+  api.command('fetch', async (args) => {
+    return `url: ${args.url}`;
+  }, { description: 'Fetch one page' });
 }
 ```
 
-- `mcpServers` 是标准写法，也接受 `mcp` 作为别名。
-- `kolor.json` 可以放在单个技能目录；也可以放在 `~/.agents/skills/kolor.json` 作为全局配置。根配置优先，然后按技能 id 排序。
-- `stdio` 需要 `command`，默认 `cwd` 是技能目录；相对 `command` / `cwd` 按技能目录解析。
-- `env` / `headers` 的值支持 `${VAR}` 占位符，从启动 `kolorbot-web` 的进程环境读取；适合注入 API key。`/api/mcp` 只返回名称、来源技能和传输方式，不会把 env/headers 回传给浏览器。
-- `http` / `sse` 需要 `url`。
-- 同名 server 先到先得，避免两个技能互相覆盖工具。
-- Web 不再有单独的 MCP 页面：在侧栏「技能」里，带 MCP 的技能旁边有 **MCP** 标识，点开技能详情就能看到它声明的所有 server；改完文件后下一轮对话自动重连。
+`api` 提供的字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `api.command(name, handler, { description })` | 注册一个命令；`handler(args)` 返回字符串或 `{ content, isError }` |
+| `api.registerCommand(...)` | 同 `api.command` |
+| `api.env` | 合并后的进程环境（含提供商 key 环境变量） |
+| `api.skillDir` / `api.skillId` | 当前技能目录和 id |
+| `api.onDispose(fn)` | 应用关闭时清理浏览器/连接等资源 |
+
+工具名直接使用技能目录 id，例如 `deepseek-search_do`、`browseruse_do`。
 
 KolorFrame 提供：
 
@@ -403,7 +396,7 @@ async function generate(input, context) {
 - **API Key 只存在这个文件里**（POSIX 上写 `0600`），接口只回传 `hasKey` 和 `••••最后四位`，永远不回传明文；会话数据库里也不会写 key。
 - 接口地址会做归一化：粘贴 `.../chat/completions` 或 `.../models` 会去掉后缀，只保留根地址。
 - 这是本机可信环境的单用户工具：`providers.json` 是明文的，不要把它放进公开仓库。
-- 技能 `kolor.json` 里的 `${DEEPSEEK_API_KEY}` 仍然从**进程环境变量**读取，不会自动使用提供商里的 key。
+- do 技能的 `api.env.DEEPSEEK_API_KEY` 会合并提供商 key；技能仍可直接读进程环境变量。
 
 ## 记忆：设定与话题记忆
 
@@ -651,8 +644,8 @@ Web 端把技能分成三组，侧栏「技能」页展示 Kolorbot Skill 和通
 | Agent Skill | `<home>/agent/skills`（`KOLOR_USER_SKILLS_DIR` 可覆盖） | 左下角智能体卡片「⋯」→「Agent Skill」 |
 
 - 技能按 `<目录>/<id>/SKILL.md` 组织；同名技能按 **Agent Skill → Kolorbot Skill → 内置 → 通用 Agent Skills** 的优先级取第一个，不会重复注入。
-- 所有目录的 `kolor.json` 都会被收集；同名 MCP server 同样按这个优先级取第一个。
-- 改完技能文件不需要重启：下一轮对话重新读列表（列表指纹变化会触发重新注入和 MCP 重连）。
+- 所有目录的 `do.mjs` 都会在启动时加载；同一个技能 id 只保留优先级最高的目录。
+- SKILL.md 列表在下一轮重新读取；新增/修改 `do.mjs` 需要重启服务重新加载。
 
 ### Skill code 网页插件
 
@@ -948,14 +941,14 @@ const removeField = kb.setGlobal('myField', 123);
 - `GET /skill-code/<skill-id>/<file>`：只读该技能 `code/` 下的文件
 - 插件运行在页面同源环境；技能代码属于本地可信代码，不要安装不可信技能
 
-内置技能 [`inner/skills/browseruse`](inner/skills/browseruse) 是**浏览器操控**技能：通过 MCP 打开系统 Edge 的无头实例，AI 用 `browser_open` / `browser_snapshot` / `browser_click` / `browser_type` / `browser_press` / `browser_evaluate` 操作网页，浏览器画面在本地 `http://127.0.0.1:9223`（`BROWSERUSE_VIEW_PORT` 可改，`BROWSERUSE_HEADLESS=false` 可看真实窗口）以 MJPEG 实时显示。**`browser_snapshot` 把文本快照和截图合并**：除标题/URL/正文/元素序号外，还会把截图存进技能目录并返回 `![page screenshot](http://127.0.0.1:9223/shot/....jpeg)` 和文件路径。**每个操作（打开/点击/输入/按键/执行 JS）都会自动附带一次 snapshot 和新截图**，截图按需展示（用户要截图或需要说明页面时才贴出来）；实时画面地址只在打开新网页后给一次（或用户主动问），文本快照够用时不额外读图。预览页支持鼠标/键盘/滚轮，**按住鼠标可以拖动网页元素**（滑块、画布、拖拽排序），触摸屏上单指上下滑动会滚动网页。还带 `browser_webmcp_list` / `browser_webmcp_call` 调用网页自己注册的 WebMCP 工具（需要 Chrome ≥ 149 开 WebMCP 特性，当前 Edge 157 尚未开放）。**预览页本身可以手动操作**：鼠标点击/双击/右键、按住拖动、滚轮、键盘直接转发到真实浏览器，顶部输入框回车可发送中文文字。依赖只有 `playwright-core`（技能目录内 `npm install`），复用系统 Edge、不用下载浏览器内核。
+内置技能 [`inner/skills/browseruse`](inner/skills/browseruse) 是**浏览器操控**技能：通过 `browseruse_do` 的 `open` / `snapshot` / `click` / `type` / `press` / `evaluate` 命令操作系统 Edge 的无头实例，浏览器画面在本地 `http://127.0.0.1:9223`（`BROWSERUSE_VIEW_PORT` 可改，`BROWSERUSE_HEADLESS=false` 可看真实窗口）以 MJPEG 实时显示。**`snapshot` 命令把文本快照和截图合并**：除标题/URL/正文/元素序号外，还会把截图存进技能目录并返回 `![page screenshot](http://127.0.0.1:9223/shot/....jpeg)` 和文件路径。**每个操作（打开/点击/输入/按键/执行 JS）都会自动附带一次 snapshot 和新截图**，截图按需展示（用户要截图或需要说明页面时才贴出来）；实时画面地址只在打开新网页后给一次（或用户主动问），文本快照够用时不额外读图。预览页支持鼠标/键盘/滚轮，**按住鼠标可以拖动网页元素**（滑块、画布、拖拽排序），触摸屏上单指上下滑动会滚动网页。还带 `webmcp_list` / `webmcp_call` 命令调用网页自己注册的 WebMCP 工具（需要 Chrome ≥ 149 开 WebMCP 特性，当前 Edge 157 尚未开放）。**预览页本身可以手动操作**：鼠标点击/双击/右键、按住拖动、滚轮、键盘直接转发到真实浏览器，顶部输入框回车可发送中文文字。依赖只有 `playwright-core`（技能目录内 `npm install`），复用系统 Edge、不用下载浏览器内核。
 
 
 ## Web HTTP API
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/config` | 配置 + 当前模型 + MCP 列表 + `conversationDbPath` |
+| GET | `/api/config` | 配置 + 当前模型 + `conversationDbPath` |
 | GET | `/api/conversation` | 单对话的 `topics` / `segments` / `messages` + 当前话题 |
 | GET | `/api/calendar` | 所有话题合并后的对话日期 + 按月份分组的日历数据 |
 | GET | `/api/days/:date` | 某一天所有话题的聊天片段和当天记忆 |
@@ -971,12 +964,12 @@ const removeField = kb.setGlobal('myField', 123);
 | GET/PUT | `/api/memory` | 记忆：AI.md 内容/大小/名字/头像路径 + 旧日记兼容数据 + 日记开关 |
 | GET | `/api/agent` | Agent 名字、头像路径和 `avatarUrl` |
 | GET | `/api/agent/avatar` | 读取 AI.md 指向的本地头像文件 |
-| GET | `/api/skills` | 技能列表 + 签名 + `roots` / `categories` + 每个技能的 `mcpServers` |
+| GET | `/api/skills` | 技能列表 + 签名 + `roots` / `categories` + `hasDo` / `doCommands` |
 | GET | `/api/skill-code` | 带 `code/index.js` 的浏览器插件技能列表 |
 | GET | `/skill-code/:id/*` | 读取技能 `code/` 下的插件文件 |
-| GET | `/api/skills/:id` | 技能详情（SKILL.md + 文件列表 + `mcpServers`） |
-| GET | `/api/mcp` | skill 声明的 MCP 列表（只读；信息并入技能详情） |
-| POST | `/api/mcp/:name/restart` | 关闭指定的 MCP 服务器并重新连接 |
+| GET | `/api/skills/:id` | 技能详情（SKILL.md + 文件列表 + do 命令） |
+
+
 | POST | `/api/chat` | SSE 事件流，body 只有 `{ text }`；服务端先判定话题，再开始 turn；重复请求 409 |
 | POST | `/api/chat/cancel` | 停止当前轮次 |
 | POST | `/api/message` | 外部发送消息 + 回调地址；AI 忙时 409；每个 context 和结束状态 POST 回 callback |
@@ -1034,9 +1027,9 @@ Content-Type: application/json
 | `tools/scheduler.ts` | `tool-calls.ts` | 有界并行池、独占屏障、按模型顺序提交、取消补 skipped 结果 |
 | `KolorAgent` turn/step | `ReactLoopAgent` | `step/start`/`step/end` 配对、轮次级 `AbortController` |
 | 上下文校验 | 会话恢复契约 | 导入时验证 tool call 配对，坏历史不发给模型 |
-| MCP 命名空间 | DSH 工具命名约定 | `mcp__server__tool`，非法字符规范化 |
+| Do 工具 | 技能命令 | `<skill_id>_do({ command, args })`，非法工具名由 tool registry 规范 |
 
-明确未实现：持久化写句柄与崩溃恢复、steering/followup 队列、上下文压缩、自动重试、MCP resources/prompts/sampling、子代理。
+明确未实现：持久化写句柄与崩溃恢复、steering/followup 队列、上下文压缩、自动重试、子代理。
 
 ## 测试
 
@@ -1044,13 +1037,13 @@ Content-Type: application/json
 pnpm test
 ```
 
-共 137 个测试：
+共 133 个测试：
 
 - `kolorbot-agent-loop`（61）：SSE 分片、流式工具调用拼装、并行/独占调度、取消、超时、上下文导入校验、真实 HTTP 假模型端到端；KolorFrame 的读写、目录、bash、后台任务、skills、`read_image`。
 - `kolorbot-conversation`（5）：话题复用、segment 切换、消息持久化、最后 10 条文本、未知话题拒绝、默认数据目录。
-- `kolorbot-skills`（14）：frontmatter 解析、列表、描述回退、签名变化、详情与文件列表、`kolor.json` MCP 解析、缺失目录。
+- `kolorbot-skills`（9）：frontmatter 解析、列表、描述回退、签名变化、详情与文件列表、缺失目录。
 - `kolorbot-memory`（11）：`<system-memory>` / `<system-last-message>`、话题文件、日记片段查找（今天→最近→最早）、1 MiB 截断、`/self-md-*` 命令、话题日记触发文案。
-- `kolorbot-web`（46）：静态页/配置/单对话 API、话题判定与切换、跨天强制分段、话题记忆与上一话题最后 10 条注入、同一话题不重复注入、工具调用落库、`/api/memory`、独立整理 Agent（write_topic_note + 时间戳话题文件）、话题日历/当天片段 API、CLI 子命令、提供商存储与模型切换、外部消息回调、端口 3399 → 3420 → 随机回退、skill code 插件服务、自动整理、今日对话过滤。
+- `kolorbot-web`（47）：静态页/配置/单对话 API、话题判定与切换、跨天强制分段、话题记忆与上一话题最后 10 条注入、同一话题不重复注入、工具调用落库、`/api/memory`、独立整理 Agent（write_topic_note + segment 文件）、话题日历/当天片段 API、CLI 子命令、提供商存储与模型切换、外部消息回调、端口 3399 → 3420 → 随机回退、skill code 插件服务、自动整理、今日对话过滤、do 工具、心跳。
 
 全部测试不需要网络和 API key。
 

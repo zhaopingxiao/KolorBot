@@ -401,7 +401,7 @@ function newChat() {
 const PAGES = {
   chat: { title: '对话', subtitle: '' },
   topics: { title: '历史', subtitle: '历史 / 全部日历' },
-  skills: { title: '技能', subtitle: 'Kolorbot Skill / 通用 Agent Skills / MCP' },
+  skills: { title: '技能', subtitle: 'Kolorbot Skill / 通用 Agent Skills' },
   models: { title: '模型', subtitle: '厂商集成 / OpenAI v1 / 代码接入' },
   memory: { title: '设定', subtitle: 'AI 人设 / AI.md' },
 };
@@ -1653,55 +1653,6 @@ function openSkills() {
   showPage('skills');
 }
 
-function mcpBadge(count) {
-  return el('span', 'badge mcp', count > 1 ? `MCP ×${count}` : 'MCP');
-}
-
-function renderSkillMcp(servers) {
-  const box = $('#skill-mcp');
-  box.innerHTML = '';
-  if (!servers || servers.length === 0) {
-    box.classList.add('hidden');
-    return;
-  }
-  box.appendChild(el('div', 'skill-mcp-head', 'MCP servers'));
-  for (const server of servers) {
-    const row = el('div', 'skill-mcp-item');
-    row.appendChild(el('span', 'skill-mcp-name', server.name));
-    const actions = el('span', 'skill-mcp-actions');
-    actions.appendChild(el('span', 'skill-mcp-transport', server.transport));
-    const refresh = el('button', 'text-button skill-mcp-refresh', '刷新');
-    refresh.type = 'button';
-    refresh.title = '关闭这个 MCP 服务器并重新连接';
-    refresh.addEventListener('click', () => void restartMcpServer(server, refresh));
-    actions.appendChild(refresh);
-    row.appendChild(actions);
-    box.appendChild(row);
-  }
-  box.classList.remove('hidden');
-}
-
-async function restartMcpServer(server, button) {
-  button.disabled = true;
-  button.textContent = '重启中…';
-  try {
-    const data = await api(`/api/mcp/${encodeURIComponent(server.name)}/restart`, { method: 'POST' });
-    const ok = data?.status?.ok === true;
-    if (data?.status === null || data?.status === undefined) {
-      toast(`已重启 MCP 服务器：${server.name}（当前没有活跃连接）`);
-    } else if (ok) {
-      toast(`已重启 MCP 服务器：${server.name}`);
-    } else {
-      toast(`MCP 服务器 ${server.name} 重启失败：${data?.status?.error ?? '未知错误'}`, 'error');
-    }
-  } catch (error) {
-    toast(error.message, 'error');
-  } finally {
-    button.disabled = false;
-    button.textContent = '刷新';
-  }
-}
-
 async function loadSkills() {
   const data = await api('/api/skills');
   const list = $('#skills-list');
@@ -1709,19 +1660,6 @@ async function loadSkills() {
   list.innerHTML = '';
   detail.classList.add('hidden');
   detail.textContent = '';
-  renderSkillMcp([]);
-
-  const globalServers = data?.globalMcpServers ?? [];
-  if (globalServers.length > 0) {
-    const item = el('div', 'list-item');
-    const grow = el('div', 'grow');
-    grow.appendChild(el('div', 'list-name', '全局 MCP'));
-    grow.appendChild(
-      el('div', 'list-sub', globalServers.map((server) => `${server.name} · ${server.transport}`).join('，')),
-    );
-    item.appendChild(grow);
-    list.appendChild(item);
-  }
 
   const skills = data?.skills ?? [];
   const categories = Array.isArray(data?.categories) ? data.categories : [];
@@ -1769,19 +1707,16 @@ async function loadSkills() {
 }
 
 function skillListItem(skill) {
-  const servers = skill.mcpServers ?? [];
   const item = el('div', 'list-item');
   const grow = el('div', 'grow');
   const name = el('div', 'list-name', skill.name);
-  if (servers.length > 0) name.appendChild(mcpBadge(servers.length));
-  if (skill.hasCode === true) name.appendChild(el('span', 'badge do', 'Do'));
+  if (skill.hasDo === true) name.appendChild(el('span', 'badge do', 'Do'));
   grow.appendChild(name);
   grow.appendChild(el('div', 'list-sub', skill.description));
   item.appendChild(grow);
   item.style.cursor = 'pointer';
   item.addEventListener('click', async () => {
     const loaded = await api(`/api/skills/${encodeURIComponent(skill.id)}`);
-    renderSkillMcp(loaded.skill?.mcpServers ?? servers);
     $('#skill-detail').textContent = loaded.skill?.content ?? '';
     $('#skill-detail').classList.remove('hidden');
   });

@@ -10,7 +10,7 @@
 >
 > 代码基线：当前 `origin/main`（具体提交见 `git log`）
 >
-> 当前状态：`pnpm build` / `pnpm test` 全部通过（137 个测试），单对话 + 话题驱动；Windows 单文件 release 已更新。
+> 当前状态：`pnpm build` / `pnpm test` 全部通过（133 个测试），单对话 + 话题驱动；Windows 单文件 release 已更新。
 
 ## 1. 这个项目是什么
 
@@ -19,7 +19,7 @@ KolorBot 是一个本地运行的 Node.js 智能体运行时，配一个轻量 W
 - 只使用用户在「模型」页添加的语言模型，可自动发现模型；没有内置默认模型。
 - 整个应用只有一条对话，按话题划分为 `topics` / `segments` / `messages`。
 - 模型消息先做话题判定；切换话题会新开 segment，模型上下文只取当前 segment。
-- 技能遵循 Claude `SKILL.md`，支持三组技能目录；技能可以声明 MCP server。
+- 技能遵循 Claude `SKILL.md`，支持三组技能目录；带 `do.mjs` 的技能会注册 `<skill_id>_do({ command, args })` 工具。
 - 记忆由 `AI.md`、`agent/memory/<slug>.md` 话题主文件和 `agent/memory/segment/<YYYY-MM-DD-HH-mm>.md` segment 文件组成。
 - Web UI 白色极简风，支持桌面和移动端抽屉。
 - 有 Windows 单文件发布版，内置 Node/runtime，空目录可运行。
@@ -33,12 +33,12 @@ D:\code\kolorbot\
 ├── packages/
 │   ├── kolorbot-agent-loop/     # 主循环 + frame/ 本地工具
 │   ├── kolorbot-conversation/   # topics / segments / messages
-│   ├── kolorbot-skills/         # SKILL.md / kolor.json / MCP 解析
+│   ├── kolorbot-skills/         # SKILL.md / do.mjs 发现
 │   ├── kolorbot-memory/         # AI.md、时间戳话题记忆、注入块
 │   └── kolorbot-web/            # Web 服务、SSE、AgentPool、话题判定、前端、CLI
 ├── scripts/restart.ps1          # 启停脚本（restart.cmd 调用）
 ├── restart.cmd
-├── inner/skills/browseruse/     # 内置浏览器 MCP 技能
+├── inner/skills/browseruse/     # 内置浏览器 do 技能
 ├── docs/                        # UI 截图
 ├── README.md
 ├── HANDOFF.md
@@ -49,7 +49,7 @@ D:\code\kolorbot\
 
 Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要求删除，暂停使用。
 
-- 数据目录默认 `~/.kolorbot`（`KOLOR_HOME` 可覆盖）；环境变量仍是 `KOLOR_*`，技能 MCP 配置仍叫 `kolor.json`，类名仍是 `KolorAgent` / `KolorFrame`。包名已是 `kolorbot-*`，不要随意改回。
+- 数据目录默认 `~/.kolorbot`（`KOLOR_HOME` 可覆盖）；环境变量仍是 `KOLOR_*`，类名仍是 `KolorAgent` / `KolorFrame`。包名已是 `kolorbot-*`，不要随意改回。
 
 ## 3. 当前架构
 
@@ -58,7 +58,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - OpenAI 兼容流式客户端，手写 SSE 解析，支持 text / reasoning / tool-call 增量。
 - 工具调度：有界并行池、独占屏障、按模型顺序提交结果、取消时补齐未执行调用。
 - 上下文校验：每个 assistant `toolCalls` 必须有对应 tool 结果。
-- MCP 客户端：stdio / Streamable HTTP / SSE，工具名 `mcp__<server>__<tool>`。
+- 本地工具与 do 技能工具；不再连接 MCP。
 - 事件流、取消、超时、`concludeTurn`、上下文导入导出。
 - 本地工具：文件读写、bash、后台 bash、技能读取、`read_image`。`read_image` 会把图片附到下一次模型请求；不支持视觉的模型自动降级。
 - 后台 bash：`bash({ wait: true })` 立即返回任务名（首个命令参数 + `_2`/`_3`），后台输出由 `read_bash_output` 读取，`stop_bash` 停止；最多 8 个同时运行，重启不保留。完成时通过 Web 会话通知 AI。
@@ -145,7 +145,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 目标时间在 `/api/heartbeat` 可见；系统把**离目标最近的一次心跳**移到目标时间；只有该心跳距目标 ≤52 分钟才移动。
 - 目标在 52 分钟窗口内时，用户任务完成后的重排会优先把最近的心跳排到目标，而不是固定 50 分钟后。
 
-### 3.5 技能与 MCP（`kolorbot-skills`）
+### 3.5 技能与 Do（`kolorbot-skills`）
 
 三组技能：
 
@@ -157,9 +157,9 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 
 - 按 `<目录>/<id>/SKILL.md` 读取；同名技能按 **Agent Skill → Kolorbot Skill → 内置 → 通用 Agent Skills** 取第一个。
 - Web 技能页（侧栏）显示 Kolorbot Skill、通用 Agent Skills；Agent Skill 独立从智能体菜单进入。
-- `kolor.json` 可声明 `mcpServers`（也接受 `mcp` 别名），支持 `${VAR}` 环境变量展开。
-- Web 技能页的每个技能都带 MCP 标识，详情显示 server 名称/transport。
-- 原来的独立 MCP 页面已删除；MCP 只读，通过技能目录配置。
+- 技能目录的 `do.mjs` 导出 `activate(api)`；`api.command(name, handler)` 注册命令，AI 得到 `<skill_id>_do({ command, args })`。
+- Web 技能页的 Do 技能显示 **Do** 标识；详情显示 SKILL.md。
+- MCP 功能已移除：不再读取 `kolor.json`，不再有 MCP 页面/API/工具。
 
 ### 3.6 提供商与模型
 
@@ -241,7 +241,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
   - 只显示 AI.md 预览、路径、大小、名字/头像路径、固定格式提示；
   - 不再有旧日记开关、日记预览、日记刷新。
 - 模型页：提供商列表、添加、刷新模型、删除、当前模型选择。
-- 技能页：KolorBot Skill / 通用 Agent Skills 两组；Agent Skill 从智能体菜单进入；MCP 标识、技能详情。
+- 技能页：KolorBot Skill / 通用 Agent Skills 两组；Agent Skill 从智能体菜单进入；Do 标识、技能详情。
 - 移动端 ≤900px：左侧抽屉、遮罩、Esc 关闭、输入框 16px 字号。
 
 ### 3.9 Windows release
@@ -252,8 +252,8 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 打包前需要把源码 `packages/kolorbot-web/public` 和 `inner/` 复制到 `staging/`；当前构建脚本会读取 `staging/public`。
 - 当前 release：
   - 版本 0.4.0
-  - 大小 136,393,216 bytes
-  - SHA256 `F613D1EDBA4960E637FD49CECF1C9DDFAA7D79A4AB9536B09F81D4573EC2968D`
+  - 大小 136,389,120 bytes
+  - SHA256 `3F279E9E9CE3B9A52A1209F158970248F5A5E2B06CDDDB8E54AE68C2ADB6A063`
 - 运行中的 `KolorBotMain.exe` 会锁住输出文件；打包前先关闭旧进程，或先改名旧 exe 再构建。
 - 未显式指定端口时，CLI、release 和 `restart.cmd` 都按 **3399 → 3420 → 随机** 选择；显式 `--port` / `KOLOR_WEB_PORT` 不回退。
 
@@ -300,7 +300,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/config` | 配置、当前模型、MCP、状态 |
+| GET | `/api/config` | 配置、当前模型、状态 |
 | GET/POST | `/api/providers` | 提供商列表 / 添加并识别模型 |
 | DELETE | `/api/providers/:id` | 删除提供商 |
 | POST | `/api/providers/:id/models` | 重新识别模型 |
@@ -322,10 +322,10 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 | POST | `/api/sessions/:id/reset` | 重置上下文 |
 | GET | `/api/sessions/:id/export` | 导出 JSON |
 | POST | `/api/sessions/import` | 导入 |
-| GET | `/api/skills` | 技能列表 + 分组/categories + 签名 + MCP |
+| GET | `/api/skills` | 技能列表 + 分组/categories + 签名 + hasDo/doCommands |
 | GET | `/api/skills/:id` | 技能详情 |
-| GET | `/api/mcp` | skill 声明的 MCP |
-| POST | `/api/mcp/:name/restart` | 重启 MCP server |
+
+
 | POST | `/api/chat` | SSE 聊天；turn 在 broker 里跑 |
 | POST | `/api/chat/cancel` | 取消当前轮次 |
 | POST | `/api/message` | 外部消息 + callbackUrl；202/409；AI context 回调 |
@@ -353,12 +353,12 @@ npm run web       # 默认尝试 3399 -> 3420 -> 随机
 当前测试：
 
 ```text
-pnpm test  ✅ 137/137
+pnpm test  ✅ 133/133
   kolorbot-agent-loop 61
   kolorbot-conversation 5
-  kolorbot-skills     14
+  kolorbot-skills     9
   kolorbot-memory     11
-  kolorbot-web        46
+  kolorbot-web        47
 ```
 
 UI 没有自动化浏览器测试。改 `public/app.js` 后至少手测：发送/流式、话题切换、刷新重连、取消、滚动、Markdown、agent 卡片、指令补全、设定页。
@@ -366,7 +366,7 @@ UI 没有自动化浏览器测试。改 `public/app.js` 后至少手测：发送
 ## 7. 关键约束 / 容易踩的坑
 
 1. **工具调用与结果必须成对**，否则 `validateAgentContext` 拒绝。
-2. **本地工具名无前缀**（`read_file` 等），MCP 才是 `mcp__<server>__<tool>`。
+2. **本地工具名无前缀**（`read_file` 等），do 技能工具名是 `<skill_id>_do`。
 3. **每条普通消息都会话题判定**；切换话题新开 segment，旧消息不进模型上下文但 UI 保留。
 4. **记忆写入有门禁**：`write_topic_note` 只在整理任务启用；普通聊天不要写。
 5. **跨本地日期强制新 segment**：第二天第一条普通消息会关闭前一天 segment 并触发整理。
@@ -384,7 +384,7 @@ UI 没有自动化浏览器测试。改 `public/app.js` 后至少手测：发送
 17. **`--host 0.0.0.0` 会暴露无鉴权 UI**。
 18. **静态资源必须进 `STATIC_FILES`**；只放 public 不会自动可访问。
 19. **打包前关掉运行中的 exe**，否则 copyfile EBUSY。
-20. **测试数不要写回旧值**：当前 137（conversation 5；memory 11；agent-loop 61；web 46）。
+20. **测试数不要写回旧值**：当前 133（conversation 5；memory 11；agent-loop 61；web 47）。
 
 ## 8. 已知限制 / 可以继续做
 
@@ -406,7 +406,7 @@ UI 没有自动化浏览器测试。改 `public/app.js` 后至少手测：发送
 
 ```text
 项目在 D:\code\kolorbot。请先读 D:\code\kolorbot\HANDOFF.md 和 README.md。
-包名是 kolorbot-*，不要改回 kolor-*；数据目录默认 ~/.kolorbot，KOLOR_*、kolor.json 保留旧名。
+包名是 kolorbot-*，不要改回 kolor-*；数据目录默认 ~/.kolorbot，KOLOR_* 保留旧名。
 
 基线：
 cd D:\code\kolorbot
@@ -426,7 +426,7 @@ pnpm test
 - 新记忆文件：agent/memory/<slug>.md 话题主文件 + memory/segment/<YYYY-MM-DD-HH-mm>.md 记录；write_topic_note 只在整理任务启用。
 - 默认端口：3399 → 3420 → 随机；显式 --port / KOLOR_WEB_PORT 不回退。
 - Electron 桌面端已删除，暂停使用。
-- 测试 137/137；release SHA256 F613D1EDBA4960E637FD49CECF1C9DDFAA7D79A4AB9536B09F81D4573EC2968D。
+- 测试 133/133；release SHA256 3F279E9E9CE3B9A52A1209F158970248F5A5E2B06CDDDB8E54AE68C2ADB6A063。
 - 代码已推送到 https://github.com/zhaopingxiao/KolorBot.git。
 ```
 
@@ -434,11 +434,11 @@ pnpm test
 
 | 文件 | 作用 |
 | --- | --- |
-| `packages/kolorbot-agent-loop/src/agent.ts` | `KolorAgent` 主循环、工具注册、MCP |
+| `packages/kolorbot-agent-loop/src/agent.ts` | `KolorAgent` 主循环、工具注册 |
 | `packages/kolorbot-agent-loop/src/config.ts` | 模型配置 / 系统提示词 |
 | `packages/kolorbot-conversation/src/store.ts` | 单对话 SQLite：topics/segments/messages |
 | `packages/kolorbot-skills/src/skills.ts` | 技能发现、签名、注入 |
-| `packages/kolorbot-skills/src/mcp.ts` | `kolor.json` MCP 解析 |
+| `packages/kolorbot-web/src/do-skills.ts` | `do.mjs` 加载、命令注册、`<skill_id>_do` 工具 |
 | `packages/kolorbot-memory/src/memory.ts` | AI.md 解析、时间戳话题记忆、注入块、设定命令 |
 | `packages/kolorbot-web/src/server.ts` | HTTP/SSE/API、AgentPool、RunBroker、静态资源、avatar |
 | `packages/kolorbot-web/src/port.ts` | 端口可用性探测与回退 |

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+﻿import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -10,7 +10,6 @@ import {
   type AgentMessage,
   type KolorAgent,
   type KolorEvent,
-  type McpServerConfig,
 } from 'kolorbot-agent-loop';
 import { SKILL_SOURCE_LABELS, SkillsRegistry, formatSkillsBlock } from 'kolorbot-skills';
 import { ConversationStore } from 'kolorbot-conversation';
@@ -19,6 +18,7 @@ import { AgentPool } from './agent-pool.js';
 import { resolveWebConfig, type WebConfig, type WebConfigOverrides } from './config.js';
 import { IdleDiary } from './diary-idle.js';
 import { HeartbeatScheduler, createHeartbeatTools } from './heartbeat.js';
+import { DoSkills } from './do-skills.js';
 import {
   HttpError,
   describeError,
@@ -204,41 +204,8 @@ function resolveAvatarFile(root: string, raw: string): string | undefined {
   return candidate;
 }
 
-/** Convert skill-declared servers to the shape `KolorAgent` expects. */
-function skillMcpConfigs(registry: SkillsRegistry): McpServerConfig[] {
-  return registry.mcpServers().map((server) => {
-    if (server.transport === 'stdio') {
-      return {
-        name: server.name,
-        transport: 'stdio',
-        command: server.command,
-        args: server.args,
-        cwd: server.cwd,
-        ...(server.env === undefined ? {} : { env: server.env }),
-      };
-    }
-    return {
-      name: server.name,
-      transport: server.transport,
-      url: server.url,
-      ...(server.headers === undefined ? {} : { headers: server.headers }),
-    };
-  });
-}
-
-/** Never expose MCP env/headers (API keys) to the browser. */
-function publicMcpServers(
-  registry: SkillsRegistry,
-): Array<{ name: string; transport: string; skillId: string }> {
-  return registry.mcpServers().map((server) => ({
-    name: server.name,
-    transport: server.transport,
-    skillId: server.skillId,
-  }));
-}
-
 /**
- * Start the KolorBot web app: chat UI, session store, MCP manager.
+ * Start the KolorBot web app: chat UI, session store, skills and tools.
  *
  * Binds to localhost by default. There is no authentication; do not expose it
  * on a public interface.
@@ -263,6 +230,12 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     config.apiModelName.trim() !== '' &&
     config.apiKey.trim() !== '';
 
+  const skillEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...(config.apiKey === ''
+      ? {}
+      : { DEEPSEEK_API_KEY: config.apiKey, KOLOR_API_KEY: config.apiKey }),
+  };
   const skillsRegistry = new SkillsRegistry({
     roots: [
       { source: 'user', path: config.userSkillsDir },
@@ -270,12 +243,11 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       { source: 'builtin', path: config.builtinSkillsDir },
       { source: 'agents', path: config.skillsDir },
     ],
-    env: {
-      ...process.env,
-      ...(config.apiKey === ''
-        ? {}
-        : { DEEPSEEK_API_KEY: config.apiKey, KOLOR_API_KEY: config.apiKey }),
-    },
+    env: skillEnv,
+  });
+  const doSkills = await DoSkills.load(skillsRegistry, {
+    env: skillEnv,
+    ...(options.logger === undefined ? {} : { logger: options.logger }),
   });
   mkdirSync(config.skillsDir, { recursive: true });
   mkdirSync(config.kolorbotSkillsDir, { recursive: true });
@@ -310,7 +282,6 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
   let heartbeatScheduler: HeartbeatScheduler | undefined;
 
   const pool = new AgentPool({
-    mcpConfigs: () => skillMcpConfigs(skillsRegistry),
     systemPrompt: KOLOR_SYSTEM_PROMPT,
     toolsForSession: () => [
       ...createDiaryTools({
@@ -320,6 +291,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         currentSegmentId: () => store.current().segment.id,
         writeEnabled: () => diaryWriteAllowed,
       }),
+      ...doSkills.tools(),
       ...(heartbeatScheduler === undefined ? [] : createHeartbeatTools(heartbeatScheduler)),
     ],
     kolorFrame: {
@@ -340,10 +312,9 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
   let diaryJobWrite = false;
   let diaryJobWriteAt: Date | undefined;
   const diaryPool = new AgentPool({
-    mcpConfigs: () => skillMcpConfigs(skillsRegistry),
     systemPrompt: KOLOR_SYSTEM_PROMPT,
-    toolsForSession: () =>
-      createDiaryTools({
+    toolsForSession: () => [
+      ...createDiaryTools({
         store: store.store,
         workspace: config.agentRoot,
         currentTopicSlug: () => diaryJobTopic ?? store.current().topic.slug,
@@ -351,6 +322,8 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         writeEnabled: () => diaryJobWrite,
         writeAt: () => diaryJobWriteAt,
       }),
+      ...doSkills.tools(),
+    ],
     kolorFrame: {
       root: config.frameRoot,
       skillsRoot: config.skillsDir,
@@ -368,7 +341,6 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
 
   /** Isolated agent for one heartbeat turn; it never touches the chat context. */
   const heartbeatPool = new AgentPool({
-    mcpConfigs: () => skillMcpConfigs(skillsRegistry),
     systemPrompt: KOLOR_SYSTEM_PROMPT,
     toolsForSession: () => [
       ...createDiaryTools({
@@ -378,6 +350,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         currentSegmentId: () => store.current().segment.id,
         writeEnabled: () => false,
       }),
+      ...doSkills.tools(),
       ...(heartbeatScheduler === undefined ? [] : createHeartbeatTools(heartbeatScheduler)),
     ],
     kolorFrame: {
@@ -494,8 +467,6 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         skillsDir: config.skillsDir,
         kolorbotSkillsDir: config.kolorbotSkillsDir,
         conversationDbPath: config.conversationDbPath,
-        mcpServers: publicMcpServers(skillsRegistry),
-        mcpStatus: pool.mcpStatus,
       });
       return;
     }
@@ -821,18 +792,12 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     }
 
     if (pathname === '/api/skills' && method === 'GET') {
-      const mcpServers = publicMcpServers(skillsRegistry);
-      const publicServer = (server: { name: string; transport: string }): {
-        name: string;
-        transport: string;
-      } => ({ name: server.name, transport: server.transport });
       const codeSkillIds = new Set(skillsRegistry.codeSkills().map((skill) => skill.id));
       const skills = skillsRegistry.list().map((skill) => ({
         ...skill,
         hasCode: codeSkillIds.has(skill.id),
-        mcpServers: mcpServers
-          .filter((server) => server.skillId === skill.id)
-          .map(publicServer),
+        hasDo: doSkills.hasDo(skill.id),
+        doCommands: doSkills.commandNames(skill.id),
       }));
       const roots = (['user', 'kolorbot', 'builtin', 'agents'] as const).map((source) => {
         const root = skillsRegistry.roots.find((entry) => entry.source === source);
@@ -864,9 +829,6 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         ],
         signature: skillsRegistry.signature(),
         skills,
-        globalMcpServers: mcpServers
-          .filter((server) => server.skillId === '')
-          .map(publicServer),
       });
       return;
     }
@@ -880,9 +842,8 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         skill: {
           ...skill,
           hasCode: skillsRegistry.codeSkills().some((entry) => entry.id === id),
-          mcpServers: publicMcpServers(skillsRegistry)
-            .filter((server) => server.skillId === id)
-            .map((server) => ({ name: server.name, transport: server.transport })),
+          hasDo: doSkills.hasDo(id),
+          doCommands: doSkills.commandNames(id),
         },
       });
       return;
@@ -965,33 +926,6 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     if (pathname === '/api/message' && method === 'POST') {
       await handleCallbackMessage(request, response);
       return;
-    }
-
-    // Refresh one MCP server: close its connection and reconnect it.
-    const mcpRestartMatch = /^\/api\/mcp\/([A-Za-z0-9_:%.-]+)\/restart$/.exec(pathname);
-    if (mcpRestartMatch !== null && method === 'POST') {
-      const name = decodeURIComponent(mcpRestartMatch[1] as string);
-      if (!skillsRegistry.mcpServers().some((server) => server.name === name)) {
-        throw new HttpError(404, `unknown MCP server "${name}"`);
-      }
-      const status = await pool.restartMcpServer(name);
-      sendJson(response, 200, { status: status ?? null, mcpStatus: pool.mcpStatus });
-      return;
-    }
-
-    if (pathname === '/api/mcp') {
-      if (method === 'GET') {
-        sendJson(response, 200, {
-          servers: publicMcpServers(skillsRegistry),
-          frameRoot: config.frameRoot,
-          status: pool.mcpStatus,
-        });
-        return;
-      }
-      throw new HttpError(
-        405,
-        'MCP servers are read from skill kolor.json files; the web UI is read-only',
-      );
     }
 
     const exportMatch = /^\/api\/sessions\/([A-Za-z0-9_-]+)\/export$/.exec(pathname);
@@ -1604,7 +1538,6 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         runs.publish(run, {
           type: 'ready',
           tools: agent.tools.map((tool) => tool.name),
-          mcp: agent.mcpServers,
           model: { id: input.target.apiModelName, label: input.target.label },
         });
         for await (const event of agent.stream(input.message, { signal: run.controller.signal })) {
@@ -2161,6 +2094,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       heartbeatScheduler?.close();
       runs.cancelAll('shutdown');
       backgroundTasks.disposeAll();
+      await doSkills.dispose();
       await diaryPool.close();
       await heartbeatPool.close();
       await pool.close();
@@ -2192,12 +2126,6 @@ function serializeEvent(event: KolorEvent): unknown {
             ? {}
             : { error: { name: event.result.error.name, message: event.result.error.message } }),
         },
-      };
-    case 'mcp/error':
-      return {
-        type: event.type,
-        server: event.server,
-        error: { name: event.error.name, message: event.error.message },
       };
     default:
       return event;

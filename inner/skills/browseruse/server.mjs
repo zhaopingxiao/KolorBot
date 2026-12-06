@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * BrowserUse MCP server: a real (headless) browser the agent can drive,
+ * BrowserUse do skill: a real (headless) browser the agent can drive,
  * with a live picture served on a local URL.
  *
  * Tools:
@@ -16,13 +16,12 @@
  * Live view: http://127.0.0.1:<BROWSERUSE_VIEW_PORT|9223>/ streams the browser
  * screen as MJPEG, so a human can watch what the agent is doing.
  *
- * The server speaks newline-delimited JSON-RPC over stdio (MCP). The only
+ * The module is loaded by the KolorBot do-skill registry. The only
  * dependency is playwright-core; it drives the system Edge (channel 'msedge'),
  * so no browser download is needed. WebMCP calls use Chrome DevTools Protocol
  * commands `Page.listWebMCPTools` / `Page.invokeWebMCPTool` and require
  * Chrome/Edge >= 149; the launch flags enable the feature.
  */
-import { createInterface } from 'node:readline';
 import { createServer } from 'node:http';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -33,7 +32,6 @@ const SKILL_DIR = dirname(fileURLToPath(import.meta.url));
 const SHOTS_DIR = join(SKILL_DIR, 'shots');
 mkdirSync(SHOTS_DIR, { recursive: true });
 
-const SERVER_INFO = { name: 'browseruse', version: '0.1.0' };
 const HEADLESS = (process.env.BROWSERUSE_HEADLESS || 'true').trim().toLowerCase() !== 'false';
 const VIEW_PORT = Number.parseInt(process.env.BROWSERUSE_VIEW_PORT || '9223', 10);
 
@@ -477,157 +475,6 @@ async function appendAutoSnapshot(text) {
 
 /* ------------------------------------------------------------------ tools */
 
-const TOOLS = [
-  {
-    name: 'browser_open',
-    description:
-      'Open a URL in the real browser (http/https, or a data: URL). Returns the page title, URL and the live view URL — ' +
-      'mention the live view URL to the user once after opening a page, and repeat it only when the user asks for it. ' +
-      'The result ends with an automatic snapshot (page text + an optional markdown screenshot line); show the image when useful.',
-    inputSchema: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        url: { type: 'string', description: 'http(s) URL to open.' },
-      },
-      required: ['url'],
-    },
-  },
-  {
-    name: 'browser_snapshot',
-    description:
-      'Readable snapshot of the current page: title, URL, visible text, every interactive element with an index, ' +
-      'plus a freshly captured screenshot saved in the skill directory. The result contains an optional markdown image line ' +
-      '(![page screenshot](http://...)) and the screenshot file path; paste it into your reply only when the user asks ' +
-      'for a screenshot or it helps. Indexes change when the page changes, ' +
-      'so re-snapshot before clicking again. Only look at the image itself when the text snapshot is not enough.',
-    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
-  },
-  {
-    name: 'browser_click',
-    description:
-      'Click the element with the given index from the last browser_snapshot. The result ends with an automatic ' +
-      'snapshot (page text and a fresh screenshot, shown only if useful).',
-    inputSchema: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        index: { type: 'integer', minimum: 0, description: 'Element index from browser_snapshot.' },
-      },
-      required: ['index'],
-    },
-  },
-  {
-    name: 'browser_type',
-    description:
-      'Type text into the input/textarea with the given index from the last browser_snapshot. ' +
-      'Replaces the existing value and fires a real input event, so React-style forms work. The result ends with ' +
-      'an automatic snapshot (screenshot optional).',
-    inputSchema: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        index: { type: 'integer', minimum: 0, description: 'Input index from browser_snapshot.' },
-        text: { type: 'string', description: 'Text to type.' },
-      },
-      required: ['index', 'text'],
-    },
-  },
-  {
-    name: 'browser_press',
-    description:
-      'Press a keyboard key on the page, e.g. "Enter", "Escape", "Tab", "ArrowDown". The result ends with an ' +
-      'automatic snapshot (screenshot optional).',
-    inputSchema: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        key: { type: 'string', description: 'Key name as accepted by Playwright (Enter, Escape, ...).' },
-      },
-      required: ['key'],
-    },
-  },
-  {
-    name: 'browser_evaluate',
-    description:
-      'Run a JavaScript expression in the page and return its JSON result. Use it to read data the snapshot misses; ' +
-      'keep side effects minimal. The result ends with an automatic snapshot (screenshot optional).',
-    inputSchema: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        expression: { type: 'string', description: 'JavaScript expression, e.g. document.title' },
-      },
-      required: ['expression'],
-    },
-  },
-  {
-    name: 'browser_webmcp_list',
-    description:
-      'List WebMCP tools registered by the current page (Chrome/Edge >= 149). Returns their names, ' +
-      'descriptions and input schemas so they can be invoked with browser_webmcp_call.',
-    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
-  },
-  {
-    name: 'browser_webmcp_call',
-    description:
-      'Invoke a WebMCP tool registered by the current page (see browser_webmcp_list). ' +
-      'Returns the invocation status and output.',
-    inputSchema: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        name: { type: 'string', description: 'WebMCP tool name from browser_webmcp_list.' },
-        input: {
-          type: 'object',
-          description: 'JSON-serializable input matching the tool inputSchema.',
-        },
-      },
-      required: ['name'],
-    },
-  },
-];
-
-async function handleToolCall(id, params) {
-  const name = isRecord(params) && typeof params.name === 'string' ? params.name : '';
-  const args = isRecord(params) && isRecord(params.arguments) ? params.arguments : {};
-  try {
-    let text;
-    switch (name) {
-      case 'browser_open':
-        text = await openUrl(args);
-        break;
-      case 'browser_snapshot':
-        text = await snapshotPage();
-        break;
-      case 'browser_click':
-        text = await clickIndex(args);
-        break;
-      case 'browser_type':
-        text = await typeIndex(args);
-        break;
-      case 'browser_press':
-        text = await pressKey(args);
-        break;
-      case 'browser_evaluate':
-        text = await evaluateJs(args);
-        break;
-      case 'browser_webmcp_list':
-        text = await listWebMcpTools();
-        break;
-      case 'browser_webmcp_call':
-        text = await callWebMcpTool(args);
-        break;
-      default:
-        throw new Error(`Unknown tool "${name}"`);
-    }
-    sendResult(id, { content: [{ type: 'text', text }] });
-  } catch (error) {
-    const text = error instanceof Error ? error.message : String(error);
-    sendResult(id, { content: [{ type: 'text', text: `Error: ${text}` }], isError: true });
-  }
-}
-
 async function openUrl(args) {
   const url = requireHttpUrl(args, 'url');
   const current = await requirePage();
@@ -777,59 +624,7 @@ async function callWebMcpTool(args) {
   return [`WebMCP ${name}: ${status}`, ...(output === '' ? [] : [String(output)])].join('\n');
 }
 
-/* ------------------------------------------------------------------- MCP */
-
-const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-rl.on('line', (line) => {
-  const text = line.trim();
-  if (text === '') return;
-  let message;
-  try {
-    message = JSON.parse(text);
-  } catch {
-    process.stderr.write('browseruse: invalid JSON-RPC line\n');
-    return;
-  }
-  void handleMessage(message);
-});
-rl.on('close', () => {
-  // stdin ended (host exited): stop cleanly and let the event loop drain.
-  void closeResources();
-});
-
-async function handleMessage(message) {
-  if (!isRecord(message) || typeof message.method !== 'string') return;
-  const { id, method, params } = message;
-  if (id === undefined) return; // notifications need no response
-  try {
-    if (method === 'initialize') {
-      sendResult(id, {
-        protocolVersion:
-          isRecord(params) && typeof params.protocolVersion === 'string'
-            ? params.protocolVersion
-            : '2024-11-05',
-        capabilities: { tools: {} },
-        serverInfo: SERVER_INFO,
-      });
-      return;
-    }
-    if (method === 'ping') {
-      sendResult(id, {});
-      return;
-    }
-    if (method === 'tools/list') {
-      sendResult(id, { tools: TOOLS });
-      return;
-    }
-    if (method === 'tools/call') {
-      await handleToolCall(id, params);
-      return;
-    }
-    sendError(id, -32601, `Method not found: ${method}`);
-  } catch (error) {
-    sendError(id, -32603, error instanceof Error ? error.message : String(error));
-  }
-}
+/* ----------------------------------------------------------- lifecycle */
 
 async function closeResources() {
   clearInterval(frameTimer);
@@ -897,16 +692,6 @@ function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function sendResult(id, result) {
-  process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`);
-}
-
-function sendError(id, code, message) {
-  process.stdout.write(
-    `${JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } })}\n`,
-  );
-}
-
 /* ------------------------------------------------------------------- boot */
 
 const booted = await startViewServer();
@@ -916,3 +701,14 @@ if (booted !== null) {
 } else {
   process.stderr.write('browseruse: no live view (port unavailable)\n');
 }
+export {
+  openUrl,
+  snapshotPage,
+  clickIndex,
+  typeIndex,
+  pressKey,
+  evaluateJs,
+  listWebMcpTools,
+  callWebMcpTool,
+  closeResources,
+};

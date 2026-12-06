@@ -3,7 +3,6 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parseSkillMarkdown } from './frontmatter.js';
-import { readSkillMcpServers, type SkillMcpServer } from './mcp.js';
 
 export interface SkillSummary {
   /** Directory name under the skills root; this is the id sent to the model. */
@@ -123,31 +122,6 @@ export class SkillsRegistry {
     const skill = this.get(id);
     if (skill === undefined) throw new SkillError(`unknown skill "${id}"`);
     return skill;
-  }
-
-  /**
-   * MCP servers declared by `kolor.json` files.
-   *
-   * A file in a skills root is global; files inside individual skills belong
-   * to that skill. Roots are visited in order, then skills by id, and the first
-   * declaration of a name wins, so two skills cannot silently shadow each
-   * other's tools.
-   */
-  mcpServers(): SkillMcpServer[] {
-    const seen = new Set<string>();
-    const servers: SkillMcpServer[] = [];
-    const all = this.roots.flatMap((root) => [
-      ...readSkillMcpServers(root.path, '', this.#env),
-      ...listSkillsInRoot(root).flatMap((skill) =>
-        readSkillMcpServers(dirname(skill.path), skill.id, this.#env),
-      ),
-    ]);
-    for (const server of all) {
-      if (seen.has(server.name)) continue;
-      seen.add(server.name);
-      servers.push(server);
-    }
-    return servers;
   }
 
   /** Skills that ship a browser plugin at `code/index.js`. */
