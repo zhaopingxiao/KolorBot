@@ -5,7 +5,7 @@ const META_KEY = 'heartbeat';
 const MINUTE = 60_000;
 /** Normal heartbeat period after a heartbeat or a completed user task. */
 export const HEARTBEAT_INTERVAL_MS = 50 * MINUTE;
-/** A heartbeat within this window of an explicit target is delayed to it. */
+/** The nearest heartbeat within this window of an explicit target moves to it. */
 export const HEARTBEAT_TARGET_WINDOW_MS = 52 * MINUTE;
 
 export interface HeartbeatTarget {
@@ -39,9 +39,8 @@ export interface HeartbeatSchedulerOptions {
  * Persisted heartbeat scheduler.
  *
  * The normal cadence is 50 minutes after the last heartbeat or the last user
- * task. An explicit `heartbeat_time` target can pull the next heartbeat up to
- * that target; when a heartbeat is already due and the target is at most 52
- * minutes away, this heartbeat is delayed instead of running early.
+ * task. An explicit `heartbeat_time` target moves the scheduled heartbeat
+ * nearest to that target onto the target time (within a 52-minute window).
  */
 export class HeartbeatScheduler {
   readonly #store: ConversationStore;
@@ -64,7 +63,7 @@ export class HeartbeatScheduler {
   start(): void {
     const now = this.#now();
     if (this.#state.nextAt === undefined) {
-      this.#state.nextAt = this.#normalNext(now).toISOString();
+      this.#state.nextAt = this.#planNext(now, new Date(now.getTime() + HEARTBEAT_INTERVAL_MS)).toISOString();
       this.#writeState();
     }
     this.#schedule(new Date(this.#state.nextAt));
@@ -72,7 +71,10 @@ export class HeartbeatScheduler {
 
   /** A completed user task restarts the 50-minute quiet period. */
   noteActivity(at: Date = this.#now()): void {
-    this.#state.nextAt = this.#normalNext(at).toISOString();
+    this.#state.nextAt = this.#planNext(
+      at,
+      new Date(at.getTime() + HEARTBEAT_INTERVAL_MS),
+    ).toISOString();
     this.#writeState();
     this.#schedule(new Date(this.#state.nextAt));
   }
@@ -116,13 +118,22 @@ export class HeartbeatScheduler {
       // No date and no explicit daily flag means daily.
       target = { kind: 'daily', time: time.text };
     }
+    const oldTargetAt = this.#state.target === undefined
+      ? undefined
+      : this.#targetOccurrence(this.#state.target, at);
+    const oldNext = this.#state.nextAt === undefined ? undefined : new Date(this.#state.nextAt);
+    const nextWasTarget =
+      oldTargetAt !== undefined &&
+      oldNext !== undefined &&
+      oldNext.getTime() === oldTargetAt.getTime();
     this.#state.target = target;
-    // If the target is close, pull the next heartbeat to it right away.
-    const targetAt = this.#targetOccurrence(target, at);
-    if (targetAt !== undefined && targetAt.getTime() > at.getTime() && targetAt.getTime() - at.getTime() <= HEARTBEAT_TARGET_WINDOW_MS) {
-      this.#state.nextAt = targetAt.toISOString();
-      this.#schedule(targetAt);
-    }
+    // Recompute from the current normal heartbeat, but discard a nextAt that
+    // was only moved here by the old target.
+    const base = nextWasTarget || oldNext === undefined
+      ? new Date(at.getTime() + HEARTBEAT_INTERVAL_MS)
+      : oldNext;
+    this.#state.nextAt = this.#planNext(at, base).toISOString();
+    this.#schedule(new Date(this.#state.nextAt));
     this.#writeState();
     return target;
   }
@@ -151,16 +162,23 @@ export class HeartbeatScheduler {
     this.#timer = undefined;
   }
 
-  #normalNext(now: Date): Date {
-    const explicit = this.#state.target === undefined ? undefined : this.#targetOccurrence(this.#state.target, now);
-    if (
-      explicit !== undefined &&
-      explicit.getTime() > now.getTime() &&
-      explicit.getTime() - now.getTime() <= HEARTBEAT_TARGET_WINDOW_MS
-    ) {
-      return explicit;
+  /**
+   * Pick the heartbeat nearest to the target among the next two normal slots.
+   * Only that nearest heartbeat is moved onto the target.
+   */
+  #planNext(now: Date, nextAt: Date): Date {
+    const targetAt = this.#state.target === undefined
+      ? undefined
+      : this.#targetOccurrence(this.#state.target, now);
+    if (targetAt === undefined || targetAt.getTime() <= now.getTime()) return nextAt;
+    const following = new Date(nextAt.getTime() + HEARTBEAT_INTERVAL_MS);
+    const target = targetAt.getTime();
+    const nextDistance = Math.abs(target - nextAt.getTime());
+    const followingDistance = Math.abs(target - following.getTime());
+    if (nextDistance <= HEARTBEAT_TARGET_WINDOW_MS && nextDistance <= followingDistance) {
+      return targetAt;
     }
-    return new Date(now.getTime() + HEARTBEAT_INTERVAL_MS);
+    return nextAt;
   }
 
   #targetOccurrence(target: HeartbeatTarget, now: Date): Date | undefined {
@@ -202,15 +220,16 @@ export class HeartbeatScheduler {
     }
     const now = this.#now();
     const targetAt = this.#state.target === undefined ? undefined : this.#targetOccurrence(this.#state.target, now);
-    if (
-      targetAt !== undefined &&
-      targetAt.getTime() > now.getTime() &&
-      targetAt.getTime() - now.getTime() <= HEARTBEAT_TARGET_WINDOW_MS
-    ) {
-      this.#state.nextAt = targetAt.toISOString();
-      this.#writeState();
-      this.#schedule(targetAt);
-      return;
+    if (targetAt !== undefined && targetAt.getTime() > now.getTime()) {
+      const following = new Date(now.getTime() + HEARTBEAT_INTERVAL_MS);
+      const currentDistance = targetAt.getTime() - now.getTime();
+      const followingDistance = Math.abs(targetAt.getTime() - following.getTime());
+      if (currentDistance <= HEARTBEAT_TARGET_WINDOW_MS && currentDistance <= followingDistance) {
+        this.#state.nextAt = targetAt.toISOString();
+        this.#writeState();
+        this.#schedule(targetAt);
+        return;
+      }
     }
 
     this.#running = true;
@@ -223,8 +242,9 @@ export class HeartbeatScheduler {
           this.#state.target = undefined;
         }
       }
-      this.#state.nextAt = new Date(this.#now().getTime() + (ran ? HEARTBEAT_INTERVAL_MS : 5 * MINUTE)).toISOString();
-      if (ran) this.#state.nextAt = this.#normalNext(this.#now()).toISOString();
+      const after = this.#now();
+      const base = new Date(after.getTime() + (ran ? HEARTBEAT_INTERVAL_MS : 5 * MINUTE));
+      this.#state.nextAt = (ran ? this.#planNext(after, base) : base).toISOString();
       this.#writeState();
       this.#schedule(new Date(this.#state.nextAt));
     } catch (error) {
@@ -269,7 +289,7 @@ export function createHeartbeatTools(scheduler: HeartbeatScheduler): ToolDefinit
     {
       name: 'heartbeat_time',
       description:
-        'Schedule a heartbeat target. Pass time=HH:mm for a daily heartbeat, or date=YYYY-MM-DD and time=HH:mm for one specific day. A heartbeat within 52 minutes of the target is delayed to it.',
+        'Schedule a heartbeat target. Pass time=HH:mm for a daily heartbeat, or date=YYYY-MM-DD and time=HH:mm for one specific day. The heartbeat nearest to the target moves to it when it is within 52 minutes.',
       inputSchema: {
         type: 'object',
         properties: {

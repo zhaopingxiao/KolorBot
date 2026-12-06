@@ -64,3 +64,17 @@ test('a far target does not disturb the normal cadence', () => {
   );
   scheduler.close();
 });
+
+test('moves the heartbeat nearest to the target, not always the next one', () => {
+  const now = new Date(2026, 11, 6, 9, 0, 0);
+  const { scheduler } = schedulerAt(now);
+  scheduler.start();
+  // 09:50 is 40 minutes from 10:30; the following 10:40 is only 10 minutes
+  // away, so the next heartbeat stays at 09:50.
+  scheduler.setTarget({ time: '10:30' });
+  assert.equal(scheduler.nextAt(), new Date(2026, 11, 6, 9, 50, 0).toISOString());
+  // After the 09:50 heartbeat, 10:40 is the nearest slot; it moves to 10:30.
+  scheduler.noteActivity(new Date(2026, 11, 6, 9, 50, 0));
+  assert.equal(scheduler.nextAt(), new Date(2026, 11, 6, 10, 30, 0).toISOString());
+  scheduler.close();
+});

@@ -62,7 +62,7 @@ kolorbot/
 ```bash
 pnpm install
 pnpm build
-pnpm test      # 136 个测试
+pnpm test      # 137 个测试
 pnpm demo      # 完全离线：本地假模型 + 本地工具
 ```
 
@@ -488,7 +488,7 @@ heartbeat_time({ date: "2026-12-08", time: "09:30" }) # 指定某天
 heartbeat_break()                                  # 取消指定时间
 ```
 
-- 如果某次心跳距离 `heartbeat_time` 目标在 **52 分钟及以内**，这次心跳会延迟到目标时间执行；普通 50 分钟心跳不受影响；
+- 系统会在接下来的心跳中挑出**离 `heartbeat_time` 最近的一次**，把它移到目标时间；候选心跳距离目标在 **52 分钟及以内** 时才移动，普通周期不受影响；
 - 目标时间保存在 `conversation.db` 的 `conversation_meta` 中，重启后仍有效。
 
 查看状态：
@@ -1044,13 +1044,13 @@ Content-Type: application/json
 pnpm test
 ```
 
-共 136 个测试：
+共 137 个测试：
 
 - `kolorbot-agent-loop`（61）：SSE 分片、流式工具调用拼装、并行/独占调度、取消、超时、上下文导入校验、真实 HTTP 假模型端到端；KolorFrame 的读写、目录、bash、后台任务、skills、`read_image`。
 - `kolorbot-conversation`（5）：话题复用、segment 切换、消息持久化、最后 10 条文本、未知话题拒绝、默认数据目录。
 - `kolorbot-skills`（14）：frontmatter 解析、列表、描述回退、签名变化、详情与文件列表、`kolor.json` MCP 解析、缺失目录。
 - `kolorbot-memory`（11）：`<system-memory>` / `<system-last-message>`、话题文件、日记片段查找（今天→最近→最早）、1 MiB 截断、`/self-md-*` 命令、话题日记触发文案。
-- `kolorbot-web`（45）：静态页/配置/单对话 API、话题判定与切换、跨天强制分段、话题记忆与上一话题最后 10 条注入、同一话题不重复注入、工具调用落库、`/api/memory`、独立整理 Agent（write_topic_note + 时间戳话题文件）、话题日历/当天片段 API、CLI 子命令、提供商存储与模型切换、外部消息回调、端口 3399 → 3420 → 随机回退、skill code 插件服务、自动整理、今日对话过滤。
+- `kolorbot-web`（46）：静态页/配置/单对话 API、话题判定与切换、跨天强制分段、话题记忆与上一话题最后 10 条注入、同一话题不重复注入、工具调用落库、`/api/memory`、独立整理 Agent（write_topic_note + 时间戳话题文件）、话题日历/当天片段 API、CLI 子命令、提供商存储与模型切换、外部消息回调、端口 3399 → 3420 → 随机回退、skill code 插件服务、自动整理、今日对话过滤。
 
 全部测试不需要网络和 API key。
 
