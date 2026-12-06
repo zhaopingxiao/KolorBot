@@ -60,7 +60,7 @@ import {
   type ModelProtocol,
 } from './model-catalog.js';
 import { RunBroker, type Run, type RunListener } from './runs.js';
-import { classifyTopic, type TopicDecision } from './topic-classifier.js';
+import { classifyTopic, looksLikeNewTask, type TopicDecision } from './topic-classifier.js';
 import { createDiaryTools } from './diary-tools.js';
 import { VERSION } from './version.js';
 
@@ -1111,11 +1111,15 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       diaryDateKey(new Date(segment.startedAt)) !== diaryDateKey(new Date());
 
     if (!commandTurn) {
+      // A clear imperative task must not inherit a broad workflow topic just
+      // because the previous assistant answer was long. Hide that context
+      // from the classifier so it chooses "new"/"switch" from the message.
+      const freshTask = looksLikeNewTask(text);
       const decision = await classifyTopic({
         target,
         topics: store.store.listTopics(),
-        currentTopic: segmentCount === 0 ? '(none)' : topic.name,
-        recent: store.store.lastTextMessages(segment.id, 6),
+        currentTopic: freshTask || segmentCount === 0 ? '(none)' : topic.name,
+        recent: freshTask ? [] : store.store.lastTextMessages(segment.id, 4),
         text,
         ...(options.logger === undefined ? {} : { logger: options.logger }),
       });

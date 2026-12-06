@@ -62,7 +62,7 @@ kolorbot/
 ```bash
 pnpm install
 pnpm build
-pnpm test      # 132 个测试
+pnpm test      # 133 个测试
 pnpm demo      # 完全离线：本地假模型 + 本地工具
 ```
 
@@ -508,6 +508,7 @@ messages        (id, segment_id, topic_slug, role, data_json, created_at)
 - 命中已有话题 → `switch`，复用原 slug / name；
 - 新内容 → `new`，生成短名字和 ascii slug；
 - 分类失败、超时、JSON 不合法 → 一律 `continue`；
+- 明确的任务指令（帮我/清理/排序/扫描等）判定时会隐藏当前话题和长历史，避免被“Telegram 新消息处理”这类宽泛话题吞掉；只有“继续/刚才/这个/再改一下”等 follow-up 才保留上下文；
 - 话题不允许别名。
 
 ### 上下文与注入
@@ -1018,13 +1019,13 @@ Content-Type: application/json
 pnpm test
 ```
 
-共 132 个测试：
+共 133 个测试：
 
 - `kolorbot-agent-loop`（61）：SSE 分片、流式工具调用拼装、并行/独占调度、取消、超时、上下文导入校验、真实 HTTP 假模型端到端；KolorFrame 的读写、目录、bash、后台任务、skills、`read_image`。
 - `kolorbot-conversation`（5）：话题复用、segment 切换、消息持久化、最后 10 条文本、未知话题拒绝、默认数据目录。
 - `kolorbot-skills`（14）：frontmatter 解析、列表、描述回退、签名变化、详情与文件列表、`kolor.json` MCP 解析、缺失目录。
 - `kolorbot-memory`（11）：`<system-memory>` / `<system-last-message>`、话题文件、日记片段查找（今天→最近→最早）、1 MiB 截断、`/self-md-*` 命令、话题日记触发文案。
-- `kolorbot-web`（41）：静态页/配置/单对话 API、话题判定与切换、跨天强制分段、话题记忆与上一话题最后 10 条注入、同一话题不重复注入、工具调用落库、`/api/memory`、独立整理 Agent（write_topic_note + 时间戳话题文件）、话题日历/当天片段 API、CLI 子命令、提供商存储与模型切换、外部消息回调、端口 3399 → 3420 → 随机回退、skill code 插件服务、自动整理、今日对话过滤。
+- `kolorbot-web`（42）：静态页/配置/单对话 API、话题判定与切换、跨天强制分段、话题记忆与上一话题最后 10 条注入、同一话题不重复注入、工具调用落库、`/api/memory`、独立整理 Agent（write_topic_note + 时间戳话题文件）、话题日历/当天片段 API、CLI 子命令、提供商存储与模型切换、外部消息回调、端口 3399 → 3420 → 随机回退、skill code 插件服务、自动整理、今日对话过滤。
 
 全部测试不需要网络和 API key。
 
