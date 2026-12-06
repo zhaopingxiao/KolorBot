@@ -464,6 +464,7 @@ pnpm test
 ## 11. 最近提交 / 版本
 
 ```text
+826ee40 feat(heartbeat): follow per-topic follow-up tasks
 cde795e feat(skills): move the user skills directory to the data root
 f09dd83 feat(api): add external message callback endpoint
 73b6ef2 feat: move user data to ~/.kolorbot
