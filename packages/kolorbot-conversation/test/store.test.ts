@@ -169,3 +169,37 @@ test('stores ordered follow-up tasks per topic and persists their status', () =>
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
+
+test('stores scheduled tasks separately and deletes them', () => {
+  const { store, dir } = tempStore();
+  try {
+    const topic = store.ensureTopic('Bilibili', 'bilibili-mcp');
+    const followup = store.addTopicTask({ topicSlug: topic.slug, title: '等评论' });
+    const scheduled = store.addTopicTask({
+      topicSlug: topic.slug,
+      kind: 'scheduled',
+      dueAt: '2026-12-07T01:30:00.000Z',
+      title: '九点半检查',
+      detail: '只看这条',
+    });
+    assert.equal(followup.kind, 'followup');
+    assert.equal(followup.dueAt, undefined);
+    assert.equal(scheduled.kind, 'scheduled');
+    assert.equal(scheduled.dueAt, '2026-12-07T01:30:00.000Z');
+    assert.deepEqual(
+      store.listTopicTasks({ kind: 'scheduled' }).map((task) => task.id),
+      [scheduled.id],
+    );
+    assert.equal(store.deleteTopicTask(scheduled.id), true);
+    assert.equal(store.deleteTopicTask(scheduled.id), false);
+    assert.equal(store.topicTask(scheduled.id), undefined);
+    assert.equal(store.listTopicTasks({ includeDone: true }).length, 1);
+    assert.throws(
+      () => store.addTopicTask({ topicSlug: topic.slug, kind: 'scheduled', title: '缺时间' }),
+      /dueAt/,
+    );
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});

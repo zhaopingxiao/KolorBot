@@ -40,15 +40,21 @@ export interface StoredMessage {
 /** Lifecycle of a follow-up task attached to one topic. */
 export type TopicTaskStatus = 'pending' | 'in_progress' | 'done' | 'blocked' | 'cancelled';
 
+/** Follow-up tasks are driven by heartbeats; scheduled tasks have their own timer. */
+export type TopicTaskKind = 'followup' | 'scheduled';
+
 /** A follow-up task that belongs to a topic and is followed in `position` order. */
 export interface TopicTask {
   id: string;
   topicSlug: string;
+  kind: TopicTaskKind;
   title: string;
   detail: string;
   status: TopicTaskStatus;
   /** Global append order; lower positions are followed first. */
   position: number;
+  /** Absolute due time for scheduled tasks, ISO 8601. */
+  dueAt?: string;
   /** Message that introduced the task, when known. */
   sourceMessageId?: string;
   createdAt: string;
@@ -57,6 +63,7 @@ export interface TopicTask {
 
 export interface ListTopicTasksOptions {
   topicSlug?: string;
+  kind?: TopicTaskKind;
   /** Include done and cancelled tasks. Defaults to false. */
   includeDone?: boolean;
 }

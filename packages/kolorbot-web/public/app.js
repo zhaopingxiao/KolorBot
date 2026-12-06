@@ -402,12 +402,14 @@ const PAGES = {
   chat: { title: '对话', subtitle: '' },
   topics: { title: '历史', subtitle: '历史 / 全部日历' },
   skills: { title: '技能', subtitle: 'Kolorbot Skill / 通用 Agent Skills' },
+  tasks: { title: '任务', subtitle: '话题任务 / 定时任务' },
   models: { title: '模型', subtitle: '厂商集成 / OpenAI v1 / 代码接入' },
   memory: { title: '设定', subtitle: 'AI 人设 / AI.md' },
 };
 
 function pageFromHash() {
   if (location.hash.startsWith('#/topics')) return 'topics';
+  if (location.hash.startsWith('#/tasks')) return 'tasks';
   const match = /^#\/(chat|skills|models|memory)$/.exec(location.hash);
   return match === null ? 'chat' : match[1];
 }
@@ -426,6 +428,8 @@ function showPage(name, syncHash = true) {
   if (syncHash) {
     if (name === 'topics') {
       if (location.hash !== '#/topics') location.hash = '#/topics';
+    } else if (name === 'tasks') {
+      if (location.hash !== '#/tasks') location.hash = '#/tasks';
     } else if (pageFromHash() !== name) {
       location.hash = `#/${name}`;
     }
@@ -434,6 +438,10 @@ function showPage(name, syncHash = true) {
   renderHeader();
   if (name === 'topics') {
     if (!syncHash || location.hash === '#/topics') void routeTopics();
+    return;
+  }
+  if (name === 'tasks') {
+    void routeTasks();
     return;
   }
   if (!changed) return;
@@ -662,6 +670,130 @@ function setTopicTab(tab) {
 function localDateKey(date) {
   const pad = (value) => String(value).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/* ---------------- tasks ---------------- */
+
+let taskRouteToken = 0;
+
+const TASK_STATUS_LABELS = {
+  pending: '待办',
+  in_progress: '进行中',
+  done: '已完成',
+  blocked: '受阻',
+  cancelled: '已取消',
+};
+
+function formatTaskDue(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+async function routeTasks() {
+  const token = ++taskRouteToken;
+  const suffix = location.hash.replace(/^#\/tasks\/?/, '');
+  let slug = '';
+  try {
+    const raw = suffix.split('/')[0];
+    slug = raw ? decodeURIComponent(raw) : '';
+  } catch {
+    slug = '';
+  }
+  try {
+    if (slug === '') await loadTaskTopics(token);
+    else await loadTaskTopic(slug, token);
+  } catch (error) {
+    if (token !== taskRouteToken) return;
+    toast(error?.message ?? String(error), 'error');
+  }
+}
+
+async function loadTaskTopics(token) {
+  $('#task-topics-view').classList.remove('hidden');
+  $('#task-topic-view').classList.add('hidden');
+  const list = $('#task-topics');
+  list.innerHTML = '';
+  const data = await api('/api/tasks');
+  if (token !== taskRouteToken) return;
+  if (data.topics.length === 0) {
+    list.appendChild(el('p', 'topic-empty', '还没有任务。心跳会把需要持续跟进的事情加到这里。'));
+    return;
+  }
+  for (const topic of data.topics) {
+    const button = el('button', 'topic-row');
+    button.type = 'button';
+    const main = el('div', 'topic-row-main');
+    main.appendChild(el('div', 'topic-row-name', topic.name));
+    const bits = [`${topic.total} 个任务`];
+    if (topic.active > 0) bits.push(`${topic.active} 个跟进`);
+    if (topic.scheduled > 0) bits.push(`${topic.scheduled} 个定时`);
+    if (topic.done > 0) bits.push(`${topic.done} 个已完成`);
+    main.appendChild(el('div', 'topic-row-slug', `${topic.slug} · ${bits.join(' · ')}`));
+    button.appendChild(main);
+    button.appendChild(el('span', 'topic-row-count', String(topic.total)));
+    button.addEventListener('click', () => {
+      location.hash = `#/tasks/${encodeURIComponent(topic.slug)}`;
+    });
+    list.appendChild(button);
+  }
+}
+
+async function loadTaskTopic(slug, token) {
+  const data = await api(`/api/topics/${encodeURIComponent(slug)}/tasks`);
+  if (token !== taskRouteToken) return;
+  $('#task-topics-view').classList.add('hidden');
+  $('#task-topic-view').classList.remove('hidden');
+  $('#task-topic-title').textContent = data.topic.name;
+  $('#task-topic-meta').textContent = `${data.tasks.length} 个任务 · ${data.topic.slug}`;
+  const list = $('#task-topic-list');
+  list.innerHTML = '';
+  if (data.tasks.length === 0) {
+    list.appendChild(el('p', 'topic-empty', '这个话题下还没有任务。'));
+    return;
+  }
+  for (const task of data.tasks) {
+    list.appendChild(renderTaskItem(task));
+  }
+}
+
+function renderTaskItem(task) {
+  const item = el('div', 'list-item task-item');
+  const grow = el('div', 'grow');
+  const meta = el('div', 'task-meta');
+  meta.appendChild(
+    el('span', `task-status task-status-${task.status}`, TASK_STATUS_LABELS[task.status] ?? task.status),
+  );
+  if (task.kind === 'scheduled') {
+    meta.appendChild(el('span', 'task-kind task-kind-scheduled', '定时'));
+    if (task.dueAt) meta.appendChild(el('span', 'task-due', formatTaskDue(task.dueAt)));
+  } else {
+    meta.appendChild(el('span', 'task-kind', '跟进'));
+  }
+  grow.appendChild(meta);
+  grow.appendChild(el('div', 'task-title', task.title));
+  if (task.detail) grow.appendChild(el('div', 'task-detail', task.detail));
+  item.appendChild(grow);
+
+  const remove = el('button', 'text-button danger', '删除');
+  remove.type = 'button';
+  remove.addEventListener('click', async () => {
+    if (!window.confirm(`删除任务「${task.title}」？`)) return;
+    try {
+      await api(`/api/tasks/${encodeURIComponent(task.id)}`, { method: 'DELETE' });
+      toast('任务已删除');
+      await routeTasks();
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+  });
+  item.appendChild(remove);
+  return item;
 }
 
 function hhmm(iso) {
@@ -2359,6 +2491,9 @@ function wire() {
   });
   $('#topic-day-back').addEventListener('click', () => {
     location.hash = '#/topics';
+  });
+  $('#task-back').addEventListener('click', () => {
+    location.hash = '#/tasks';
   });
   for (const tab of document.querySelectorAll('[data-topic-tab]')) {
     tab.addEventListener('click', () => setTopicTab(tab.dataset.topicTab));

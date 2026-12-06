@@ -69,6 +69,10 @@ export class HeartbeatScheduler {
     return this.#state.lastAt;
   }
 
+  isRunning(): boolean {
+    return this.#running;
+  }
+
   /** Cursor for the next conversation delta; undefined until the first run. */
   checkedAt(): string | undefined {
     return this.#state.checkedAt;

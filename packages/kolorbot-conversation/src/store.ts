@@ -12,6 +12,7 @@ import type {
   StoredMessage,
   Topic,
   TopicTask,
+  TopicTaskKind,
   TopicTaskStatus,
 } from './types.js';
 
@@ -44,10 +45,12 @@ interface MessageRow {
 interface TaskRow {
   id: string;
   topic_slug: string;
+  kind: string;
   title: string;
   detail: string;
   status: string;
   position: number;
+  due_at: string | null;
   source_message_id: string | null;
   created_at: string;
   updated_at: string;
@@ -64,6 +67,7 @@ const TASK_STATUSES: readonly TopicTaskStatus[] = [
   'blocked',
   'cancelled',
 ];
+const TASK_KINDS: readonly TopicTaskKind[] = ['followup', 'scheduled'];
 
 /**
  * Single-conversation storage: topics, topic visits (segments) and messages.
@@ -129,10 +133,12 @@ export class ConversationStore {
       CREATE TABLE IF NOT EXISTS topic_tasks (
         id TEXT PRIMARY KEY,
         topic_slug TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'followup',
         title TEXT NOT NULL,
         detail TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL DEFAULT 'pending',
         position INTEGER NOT NULL,
+        due_at TEXT,
         source_message_id TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -155,6 +161,15 @@ export class ConversationStore {
     }
     if (!columns.some((column) => column.name === 'memory_file')) {
       this.#db.exec('ALTER TABLE segments ADD COLUMN memory_file TEXT');
+    }
+    const taskColumns = this.#db.prepare('PRAGMA table_info(topic_tasks)').all() as unknown as Array<{
+      name: string;
+    }>;
+    if (!taskColumns.some((column) => column.name === 'kind')) {
+      this.#db.exec("ALTER TABLE topic_tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'followup'");
+    }
+    if (!taskColumns.some((column) => column.name === 'due_at')) {
+      this.#db.exec('ALTER TABLE topic_tasks ADD COLUMN due_at TEXT');
     }
   }
 
@@ -423,6 +438,10 @@ export class ConversationStore {
       clauses.push('topic_slug = ?');
       values.push(options.topicSlug);
     }
+    if (options.kind !== undefined) {
+      clauses.push('kind = ?');
+      values.push(options.kind);
+    }
     if (options.includeDone !== true) clauses.push("status NOT IN ('done', 'cancelled')");
     const where = clauses.length === 0 ? '' : ` WHERE ${clauses.join(' AND ')}`;
     const rows = this.#db
@@ -443,11 +462,15 @@ export class ConversationStore {
     title: string;
     detail?: string;
     sourceMessageId?: string;
+    kind?: TopicTaskKind;
+    dueAt?: string;
   }): TopicTask {
     const topic = this.topic(input.topicSlug);
     if (topic === undefined) throw new KolorStateError(`unknown topic "${input.topicSlug}"`);
+    const kind = normalizeTaskKind(input.kind);
     const title = normalizeTaskTitle(input.title);
     const detail = normalizeTaskDetail(input.detail);
+    const dueAt = normalizeTaskDueAt(input.dueAt, kind);
     const next = this.#db
       .prepare('SELECT COALESCE(MAX(position), 0) + 1 AS next FROM topic_tasks')
       .get() as unknown as { next?: number } | undefined;
@@ -458,15 +481,17 @@ export class ConversationStore {
     this.#db
       .prepare(
         `INSERT INTO topic_tasks
-          (id, topic_slug, title, detail, status, position, source_message_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
+          (id, topic_slug, kind, title, detail, status, position, due_at, source_message_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
         topic.slug,
+        kind,
         title,
         detail,
         position,
+        dueAt,
         sourceMessageId === undefined || sourceMessageId === '' ? null : sourceMessageId,
         now,
         now,
@@ -490,6 +515,12 @@ export class ConversationStore {
       .prepare('UPDATE topic_tasks SET title = ?, detail = ?, status = ?, updated_at = ? WHERE id = ?')
       .run(title, detail, status, new Date().toISOString(), id);
     return this.topicTask(id);
+  }
+
+  /** Delete a task. A running scheduled task cannot be cancelled, but its row is gone. */
+  deleteTopicTask(id: string): boolean {
+    const result = this.#db.prepare('DELETE FROM topic_tasks WHERE id = ?').run(id);
+    return Number(result.changes) > 0;
   }
 
   meta(key: string): string | undefined {
@@ -610,14 +641,35 @@ function toTask(row: TaskRow): TopicTask {
   return {
     id: row.id,
     topicSlug: row.topic_slug,
+    kind: normalizeTaskKind(row.kind),
     title: row.title,
     detail: row.detail,
     status: normalizeTaskStatus(row.status),
     position: Number(row.position),
+    ...(row.due_at === null ? {} : { dueAt: row.due_at }),
     ...(row.source_message_id === null ? {} : { sourceMessageId: row.source_message_id }),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+function normalizeTaskKind(value: string | undefined): TopicTaskKind {
+  if (value === undefined || value === '') return 'followup';
+  if ((TASK_KINDS as readonly string[]).includes(value)) return value as TopicTaskKind;
+  throw new KolorStateError(`task kind must be one of ${TASK_KINDS.join(', ')}`);
+}
+
+function normalizeTaskDueAt(value: string | undefined, kind: TopicTaskKind): string | null {
+  if (kind !== 'scheduled') return null;
+  const raw = value?.trim();
+  if (raw === undefined || raw === '') {
+    throw new KolorStateError('a scheduled task needs dueAt');
+  }
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) {
+    throw new KolorStateError('task dueAt must be a valid ISO timestamp');
+  }
+  return date.toISOString();
 }
 
 function normalizeTaskTitle(value: string): string {

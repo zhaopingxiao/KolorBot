@@ -8,5 +8,6 @@ export type {
   StoredMessage,
   Topic,
   TopicTask,
+  TopicTaskKind,
   TopicTaskStatus,
 } from './types.js';

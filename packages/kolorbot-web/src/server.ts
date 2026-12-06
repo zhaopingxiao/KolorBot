@@ -12,7 +12,7 @@ import {
   type KolorEvent,
 } from 'kolorbot-agent-loop';
 import { SKILL_SOURCE_LABELS, SkillsRegistry, formatSkillsBlock } from 'kolorbot-skills';
-import { ConversationStore } from 'kolorbot-conversation';
+import { ConversationStore, type TopicTask } from 'kolorbot-conversation';
 import { SingleConversation } from './conversation-session.js';
 import { AgentPool } from './agent-pool.js';
 import { resolveWebConfig, type WebConfig, type WebConfigOverrides } from './config.js';
@@ -23,6 +23,7 @@ import {
   formatConversationDelta,
   formatTopicTasks,
 } from './heartbeat-tasks.js';
+import { ScheduledTaskScheduler } from './task-scheduler.js';
 import { DoSkills } from './do-skills.js';
 import {
   HttpError,
@@ -122,7 +123,7 @@ const KOLOR_SYSTEM_PROMPT = [
   DEFAULT_SYSTEM_PROMPT,
   '',
   'The conversation is organized into topics. get-day-do, get-topic-do and get-topic-list are available for reading. write_topic is available; write_topic_note is only enabled during an explicit memory turn; in ordinary chat, do not write segment memory or topic main files.',
-  'Follow-up tasks live under topics. Use heartbeat_task_add / heartbeat_task_update when the user asks to track or finish a multi-step task; heartbeat_tasks reads every topic list in order. Do not turn one-off questions into tasks.',
+  'Follow-up tasks live under topics. Use heartbeat_task_add / heartbeat_task_update when the user asks to track or finish a multi-step task; heartbeat_tasks reads every topic list in order. Use heartbeat_task_schedule when the user asks to do one specific thing at a fixed date/time; it gets its own timer and is not part of the heartbeat queue. Do not turn one-off questions into tasks.',
   'Finish what you start: do not end a turn with a promise to do something later, and do not stop after a plan or a partial implementation. Keep calling tools and verifying until the task is actually done, then report briefly. Only stop early when you need information or permission from the user.',
 ].join('\n');
 
@@ -165,6 +166,7 @@ const STATIC_FILES = new Map<string, string>([
   ['/icons/topics.svg', 'icons/topics.svg'],
   ['/icons/history.svg', 'icons/history.svg'],
   ['/icons/skills.svg', 'icons/skills.svg'],
+  ['/icons/task.svg', 'icons/task.svg'],
   ['/icons/models.svg', 'icons/models.svg'],
   ['/icons/memory.svg', 'icons/memory.svg'],
   ['/icons/setting.svg', 'icons/setting.svg'],
@@ -180,6 +182,7 @@ const CONTENT_TYPES: Record<string, string> = {
   'icons/topics.svg': 'image/svg+xml',
   'icons/history.svg': 'image/svg+xml',
   'icons/skills.svg': 'image/svg+xml',
+  'icons/task.svg': 'image/svg+xml',
   'icons/models.svg': 'image/svg+xml',
   'icons/memory.svg': 'image/svg+xml',
   'icons/setting.svg': 'image/svg+xml',
@@ -288,6 +291,8 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
 
   /** Persistent heartbeat scheduler, assigned before `heartbeat.start()`. */
   let heartbeatScheduler: HeartbeatScheduler | undefined;
+  /** One-shot timers for scheduled topic tasks. */
+  let taskScheduler: ScheduledTaskScheduler | undefined;
 
   const pool = new AgentPool({
     systemPrompt: KOLOR_SYSTEM_PROMPT,
@@ -300,7 +305,9 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         writeEnabled: () => diaryWriteAllowed,
       }),
       ...doSkills.tools(),
-      ...createHeartbeatTaskTools(store.store),
+      ...createHeartbeatTaskTools(store.store, {
+        onTasksChanged: () => taskScheduler?.refresh(),
+      }),
     ],
     kolorFrame: {
       root: config.frameRoot,
@@ -359,7 +366,33 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         writeEnabled: () => false,
       }),
       ...doSkills.tools(),
-      ...createHeartbeatTaskTools(store.store),
+      ...createHeartbeatTaskTools(store.store, {
+        onTasksChanged: () => taskScheduler?.refresh(),
+      }),
+    ],
+    kolorFrame: {
+      root: config.frameRoot,
+      skillsRoot: config.skillsDir,
+      extraSkillRoots: [config.userSkillsDir, config.kolorbotSkillsDir, config.builtinSkillsDir],
+    },
+    ...(options.logger === undefined ? {} : { logger: options.logger }),
+  });
+
+  /** Isolated agent for exactly one scheduled task; never sees the heartbeat queue. */
+  const scheduledPool = new AgentPool({
+    systemPrompt: KOLOR_SYSTEM_PROMPT,
+    toolsForSession: () => [
+      ...createDiaryTools({
+        store: store.store,
+        workspace: config.agentRoot,
+        currentTopicSlug: () => store.current().topic.slug,
+        currentSegmentId: () => store.current().segment.id,
+        writeEnabled: () => false,
+      }),
+      ...doSkills.tools(),
+      ...createHeartbeatTaskTools(store.store, {
+        onTasksChanged: () => taskScheduler?.refresh(),
+      }),
     ],
     kolorFrame: {
       root: config.frameRoot,
@@ -750,8 +783,71 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         nextAt: heartbeatScheduler?.nextAt() ?? null,
         lastAt: heartbeatScheduler?.lastAt() ?? null,
         checkedAt: heartbeatScheduler?.checkedAt() ?? null,
+        scheduledNextAt: taskScheduler?.nextAt() ?? null,
         tasks: store.store.listTopicTasks(),
       });
+      return;
+    }
+
+    if (pathname === '/api/tasks' && method === 'GET') {
+      const tasks = store.store.listTopicTasks({ includeDone: true });
+      const counts = new Map<string, {
+        total: number;
+        active: number;
+        scheduled: number;
+        done: number;
+      }>();
+      for (const task of tasks) {
+        const count = counts.get(task.topicSlug) ?? {
+          total: 0,
+          active: 0,
+          scheduled: 0,
+          done: 0,
+        };
+        count.total += 1;
+        if (
+          task.kind === 'followup' &&
+          (task.status === 'pending' || task.status === 'in_progress' || task.status === 'blocked')
+        ) {
+          count.active += 1;
+        }
+        if (
+          task.kind === 'scheduled' &&
+          (task.status === 'pending' || task.status === 'in_progress')
+        ) {
+          count.scheduled += 1;
+        }
+        if (task.status === 'done' || task.status === 'cancelled') count.done += 1;
+        counts.set(task.topicSlug, count);
+      }
+      const topics = store.store
+        .listTopics()
+        .filter((topic) => (counts.get(topic.slug)?.total ?? 0) > 0)
+        .map((topic) => ({ ...topic, ...(counts.get(topic.slug) as object) }));
+      sendJson(response, 200, { topics, total: tasks.length });
+      return;
+    }
+
+    const topicTasksMatch = /^\/api\/topics\/([^/]+)\/tasks$/.exec(pathname);
+    if (topicTasksMatch !== null && method === 'GET') {
+      const slug = decodeURIComponent(topicTasksMatch[1] as string);
+      const topic = store.store.topic(slug);
+      if (topic === undefined) throw new HttpError(404, 'unknown topic');
+      sendJson(response, 200, {
+        topic,
+        tasks: store.store.listTopicTasks({ topicSlug: slug, includeDone: true }),
+      });
+      return;
+    }
+
+    const taskDeleteMatch = /^\/api\/tasks\/([^/]+)$/.exec(pathname);
+    if (taskDeleteMatch !== null && method === 'DELETE') {
+      const id = decodeURIComponent(taskDeleteMatch[1] as string);
+      const task = store.store.topicTask(id);
+      if (task === undefined) throw new HttpError(404, 'unknown task');
+      store.store.deleteTopicTask(id);
+      taskScheduler?.refresh();
+      sendJson(response, 200, { deleted: true, task });
       return;
     }
 
@@ -1889,7 +1985,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       '',
       'Do this now:',
       '1. Review the new conversation. When a message needs later follow-up (waiting on someone, recurring check, unfinished or blocked work, a promise to revisit), call heartbeat_task_add with the topic slug shown in brackets. Do not add one-off Q&A, already finished work, or vague ideas.',
-      '2. Call heartbeat_tasks after adding tasks, then follow the refreshed active list from top to bottom.',
+      '2. Call heartbeat_tasks after adding tasks, then follow the refreshed active follow-up list from top to bottom. Never execute a task marked as scheduled; those have their own timer.',
       '3. Work on one task at a time and actually use tools to continue it. If a task needs context, call get-topic-do first. Do not skip an earlier pending task to work on a later one.',
       '4. After verifying the result, call heartbeat_task_update to mark the task done. If it cannot proceed, mark it blocked with the concrete blocker and move to the next task. Never mark done without verification.',
       '5. If there are no new follow-up tasks and no active tasks, reply "No heartbeat action." Do not invent work.',
@@ -1905,6 +2001,10 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       return false;
     }
     if (runs.isRunning(store.id)) return false;
+    if (taskScheduler?.isRunning() || taskScheduler?.hasDueTask(60_000)) {
+      options.logger?.('heartbeat deferred: a scheduled task is due');
+      return false;
+    }
     const startedAt = new Date();
     const since = heartbeatSince(startedAt);
     const agentId = `heartbeat-${randomUUID()}`;
@@ -1923,6 +2023,44 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     } finally {
       await heartbeatPool.disposeSession(agentId);
     }
+  }
+
+  /** Run exactly one scheduled task in an isolated agent. */
+  async function runScheduledTask(task: TopicTask): Promise<boolean> {
+    const target = activeTarget();
+    if (target === undefined) {
+      options.logger?.('skipped scheduled task: no usable model');
+      return false;
+    }
+    if (runs.isRunning(store.id)) return false;
+    if (heartbeatScheduler?.isRunning()) return false;
+    const topic = store.store.topic(task.topicSlug);
+    const agentId = `scheduled-${task.id}-${randomUUID()}`;
+    try {
+      await scheduledPool.ensureSignature();
+      const agent = await scheduledPool.get(agentId, [], target);
+      for await (const _event of agent.stream(buildScheduledTaskMessage(task, topic?.name ?? task.topicSlug))) {
+        // Only this task's workspace/task changes are kept.
+      }
+      return true;
+    } finally {
+      await scheduledPool.disposeSession(agentId);
+    }
+  }
+
+  function buildScheduledTaskMessage(task: TopicTask, topicName: string): string {
+    const due = task.dueAt === undefined ? '' : new Date(task.dueAt).toLocaleString('sv-SE');
+    return [
+      `It is ${new Date().toLocaleString('sv-SE')}. This is a scheduled task, not a user message.`,
+      `Task [${task.id}] in topic ${topicName} (${task.topicSlug}) was scheduled for ${due}.`,
+      '',
+      `Title: ${task.title}`,
+      task.detail.trim() === '' ? '(no extra detail)' : `Detail:\n${task.detail.trim()}`,
+      '',
+      'Execute only this task now. Do not start other tasks, do not work on the heartbeat queue, and do not add unrelated work.',
+      'Use tools and verify the result. Mark it done with heartbeat_task_update when it is actually complete; if it cannot proceed, mark it blocked with the concrete reason.',
+      'Reply with a short summary of what you did.',
+    ].join('\n');
   }
 
   /**
@@ -2139,6 +2277,13 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
   heartbeatScheduler = heartbeat;
   heartbeat.start();
 
+  taskScheduler = new ScheduledTaskScheduler({
+    store: store.store,
+    run: runScheduledTask,
+    ...(options.logger === undefined ? {} : { logger: options.logger }),
+  });
+  taskScheduler.start();
+
   return {
     server,
     port,
@@ -2154,11 +2299,13 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     async close(): Promise<void> {
       diaryIdle.cancelAll();
       heartbeatScheduler?.close();
+      taskScheduler?.close();
       runs.cancelAll('shutdown');
       backgroundTasks.disposeAll();
       await doSkills.dispose();
       await diaryPool.close();
       await heartbeatPool.close();
+      await scheduledPool.close();
       await pool.close();
       await new Promise<void>((resolve) => {
         server.closeAllConnections();

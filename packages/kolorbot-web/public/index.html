@@ -26,6 +26,10 @@
             <img class="nav-icon" src="/icons/skills.svg" alt="" width="18" height="18" />
             <span>技能</span>
           </button>
+          <button class="nav-item" data-page="tasks">
+            <img class="nav-icon" src="/icons/task.svg" alt="" width="18" height="18" />
+            <span>任务</span>
+          </button>
           <button class="nav-item" data-page="models">
             <img class="nav-icon" src="/icons/models.svg" alt="" width="18" height="18" />
             <span>模型</span>
@@ -107,6 +111,23 @@
             <p class="page-lead">Kolorbot Skill 和通用 Agent Skills。Agent Skill 从左侧智能体卡片的「⋯」进入。</p>
             <div id="skills-list" class="list"></div>
             <pre id="skill-detail" class="skill-detail hidden"></pre>
+          </div>
+        </section>
+
+        <section id="page-tasks" class="page hidden">
+          <div class="page-inner">
+            <p class="page-lead">
+              按话题查看所有跟进任务和定时任务。定时任务有独立定时器，普通心跳不会提前执行。
+            </p>
+            <div id="task-topics-view">
+              <div id="task-topics" class="list"></div>
+            </div>
+            <div id="task-topic-view" class="hidden">
+              <button id="task-back" class="text-button topic-back">← 所有话题</button>
+              <h2 id="task-topic-title" class="topic-page-title"></h2>
+              <p id="task-topic-meta" class="page-lead"></p>
+              <div id="task-topic-list" class="list"></div>
+            </div>
           </div>
         </section>
 

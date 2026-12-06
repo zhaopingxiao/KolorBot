@@ -92,6 +92,41 @@ test('formatTopicTasks shows blocked tasks separately', () => {
   }
 });
 
+test('heartbeat_task_schedule creates a one-time scheduled task', async () => {
+  const { store, dir } = tempStore();
+  try {
+    store.ensureTopic('Bilibili', 'bilibili-mcp');
+    const tools = createHeartbeatTaskTools(store);
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const date = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(
+      tomorrow.getDate(),
+    ).padStart(2, '0')}`;
+    const text = await run(tools, 'heartbeat_task_schedule', {
+      topic: 'Bilibili',
+      title: '定时检查评论',
+      detail: '只检查这一条',
+      date,
+      time: '09:30',
+    });
+    assert.match(text, /Scheduled \[task_/);
+    const tasks = store.listTopicTasks({ kind: 'scheduled' });
+    assert.equal(tasks.length, 1);
+    assert.equal(tasks[0]?.status, 'pending');
+    assert.equal(tasks[0]?.title, '定时检查评论');
+    const due = new Date(tasks[0]?.dueAt as string);
+    assert.equal(due.getFullYear(), tomorrow.getFullYear());
+    assert.equal(due.getMonth(), tomorrow.getMonth());
+    assert.equal(due.getDate(), tomorrow.getDate());
+    assert.equal(due.getHours(), 9);
+    assert.equal(due.getMinutes(), 30);
+    assert.match(formatTopicTasks(store), /Scheduled tasks/);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
 test('formatConversationDelta keeps topics and strips injected system blocks', () => {
   const { store, dir } = tempStore();
   try {

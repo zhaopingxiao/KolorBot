@@ -10,7 +10,7 @@
 >
 > 代码基线：当前 `origin/main`（具体提交见 `git log`）
 >
-> 当前状态：`pnpm build` / `pnpm test` 全部通过（137 个测试），单对话 + 话题驱动；Windows 单文件 release 已更新。
+> 当前状态：`pnpm build` / `pnpm test` 全部通过（144 个测试），单对话 + 话题驱动；Windows 单文件 release 已更新。
 
 ## 1. 这个项目是什么
 
@@ -142,8 +142,16 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
   4. `heartbeat_task_update` 标记 `in_progress` / `done` / `blocked` / `cancelled`；done 必须有验证结果，blocked 必须写具体阻塞；
   5. 成功后才把 `checkedAt` 推到本轮开始时间；失败不推进，下轮重试。
 - 任务状态：`pending`、`in_progress`、`done`、`blocked`、`cancelled`。`pending`/`in_progress` 是活动队列，`blocked` 单列，不自动重试；`done`/`cancelled` 默认不显示。
-- 已移除指定时间功能：没有 `heartbeat_time` / `heartbeat_break`，不再保存 target，也不再“把离目标最近的一次心跳移到目标时间”。
-- 不再读取 `~/.kolorbot/agent/HEARTBEAT.md`。
+- 旧的 `heartbeat_time` / `heartbeat_break` 和“把离目标最近的一次心跳移到目标时间”的逻辑已移除；不再读取 `~/.kolorbot/agent/HEARTBEAT.md`。
+
+### 3.4.2 定时任务
+
+- `topic_tasks.kind = 'scheduled'`，`due_at` 保存一次性本地时间对应的 ISO；普通跟进任务是 `kind = 'followup'`。
+- AI 用 `heartbeat_task_schedule({ topic, title, detail, date?, time })` 创建；`date` 省略时今天，时间已过则明天。
+- `ScheduledTaskScheduler` 独立定时器，到点把任务标 `in_progress`，用 `scheduledPool` 只执行该任务；agent 必须回写 `done` / `blocked`，没回写则自动标 blocked。
+- 与普通心跳冲突时定时任务优先：心跳在 `hasDueTask(60s)` 或定时任务 `isRunning()` 时直接让路；定时任务发现心跳在跑则 1 分钟后重试。
+- 服务重启时把残留的 `in_progress` 定时任务标 blocked，避免永久卡住。
+- 任务页「任务」按话题列出所有任务（含 done/cancelled），点话题看全部任务，可手动删除；删除会刷新定时器。
 
 ### 3.5 技能与 Do（`kolorbot-skills`）
 
@@ -254,8 +262,8 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 打包前需要把源码 `packages/kolorbot-web/public` 和 `inner/` 复制到 `staging/`；当前构建脚本会读取 `staging/public`。
 - 当前 release：
   - 版本 0.4.0
-  - 大小 136,402,432 bytes
-  - SHA256 `D7464DEBE4ECD32D319F21030E5AB27C3F8F4C6EAD526FD48CB6C95B23D00A35`
+  - 大小 136,421,376 bytes
+  - SHA256 `F4050B53806353707114CCA09FBD80475E79C63D8FFF68B3493B7C2AB76D73B5`
 - 运行中的 `KolorBotMain.exe` 会锁住输出文件；打包前先关闭旧进程，或先改名旧 exe 再构建。
 - 未显式指定端口时，CLI、release 和 `restart.cmd` 都按 **3399 → 3420 → 随机** 选择；显式 `--port` / `KOLOR_WEB_PORT` 不回退。
 
@@ -308,7 +316,10 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 | PUT | `/api/model` | 切换当前模型 |
 | GET | `/api/conversation` | 当前单对话的 topics / segments / messages |
 | GET/PUT | `/api/memory` | AI.md + 旧日记兼容数据；PUT 切换自动整理（UI 已不用） |
-| GET | `/api/heartbeat` | 心跳的 nextAt / lastAt / checkedAt / 活动任务 |
+| GET | `/api/heartbeat` | 心跳 nextAt / lastAt / checkedAt / scheduledNextAt / 活动任务 |
+| GET | `/api/tasks` | 有任务的话题及任务计数 |
+| GET | `/api/topics/:slug/tasks` | 某话题的全部任务 |
+| DELETE | `/api/tasks/:id` | 手动删除一条任务（并刷新定时器） |
 | GET | `/api/agent` | Agent 名字、头像路径、`avatarUrl` |
 | GET | `/api/agent/avatar` | 读取 AI.md 指向的本地头像文件 |
 | GET | `/api/calendar` | 所有话题合并后的对话日历 |
@@ -357,12 +368,12 @@ npm run web       # 默认尝试 3399 -> 3420 -> 随机
 当前测试：
 
 ```text
-pnpm test  ✅ 137/137
+pnpm test  ✅ 144/144
   kolorbot-agent-loop 61
-  kolorbot-conversation 7
+  kolorbot-conversation 8
   kolorbot-skills     9
   kolorbot-memory     11
-  kolorbot-web        49
+  kolorbot-web        55
 ```
 
 UI 没有自动化浏览器测试。改 `public/app.js` 后至少手测：发送/流式、话题切换、刷新重连、取消、滚动、Markdown、agent 卡片、指令补全、设定页。
@@ -388,7 +399,7 @@ UI 没有自动化浏览器测试。改 `public/app.js` 后至少手测：发送
 17. **`--host 0.0.0.0` 会暴露无鉴权 UI**。
 18. **静态资源必须进 `STATIC_FILES`**；只放 public 不会自动可访问。
 19. **打包前关掉运行中的 exe**，否则 copyfile EBUSY。
-20. **测试数不要写回旧值**：当前 137（conversation 7；memory 11；agent-loop 61；web 49）。
+20. **测试数不要写回旧值**：当前 144（conversation 8；memory 11；agent-loop 61；web 55）。
 
 ## 8. 已知限制 / 可以继续做
 
@@ -421,7 +432,8 @@ pnpm test
 当前状态（2026-11-21）：
 - 单对话 + 话题驱动，只有一条 conversation.db；没有 scheduler/定时任务。
 - 模型只来自「模型」页的 OpenAI Chat Completions 提供商；没有内置默认模型。
-- 侧栏是 对话/技能/模型；左下角 agent 卡片有圆形头像、名字和 ⋯ 菜单（设定）。
+- 侧栏是 对话/技能/任务/模型；左下角 agent 卡片有圆形头像、名字和 ⋯ 菜单（设定）。
+- 任务页按话题列出有任务的话题，点进去看全部任务并手动删除；定时任务在列表里带 dueAt。
 - 对话页标题不再显示历史图标；历史从智能体卡片「⋯」进入。
 - 对话轮询不会强制滚到底；标题下只显示相对时间。
 - 设定页只显示 AI.md（名字/头像路径/预览），不再有旧日记项；页面 key/hash 仍是 memory。
@@ -430,7 +442,7 @@ pnpm test
 - 新记忆文件：agent/memory/<slug>.md 话题主文件 + memory/segment/<YYYY-MM-DD-HH-mm>.md 记录；write_topic_note 只在整理任务启用。
 - 默认端口：3399 → 3420 → 随机；显式 --port / KOLOR_WEB_PORT 不回退。
 - Electron 桌面端已删除，暂停使用。
-- 测试 137/137；release SHA256 D7464DEBE4ECD32D319F21030E5AB27C3F8F4C6EAD526FD48CB6C95B23D00A35。
+- 测试 144/144；release SHA256 F4050B53806353707114CCA09FBD80475E79C63D8FFF68B3493B7C2AB76D73B5。
 - 代码已推送到 https://github.com/zhaopingxiao/KolorBot.git。
 ```
 
@@ -445,6 +457,7 @@ pnpm test
 | `packages/kolorbot-web/src/do-skills.ts` | `do.mjs` 加载、命令注册、`<skill_id>_do` 工具 |
 | `packages/kolorbot-web/src/heartbeat.ts` | 持久化 50 分钟心跳调度、checkedAt 游标 |
 | `packages/kolorbot-web/src/heartbeat-tasks.ts` | 话题任务列表、增量对话格式化、任务增改工具 |
+| `packages/kolorbot-web/src/task-scheduler.ts` | 定时任务独立定时器、与心跳的优先级协调 |
 | `packages/kolorbot-memory/src/memory.ts` | AI.md 解析、时间戳话题记忆、注入块、设定命令 |
 | `packages/kolorbot-web/src/server.ts` | HTTP/SSE/API、AgentPool、RunBroker、静态资源、avatar |
 | `packages/kolorbot-web/src/port.ts` | 端口可用性探测与回退 |

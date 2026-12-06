@@ -1201,3 +1201,54 @@ test('backfills a missing diary for a conversation day', async (t) => {
   );
   assert.match(readFileSync(join(frameRoot, 'memory', 'remotion.md'), 'utf8'), /补写记忆/);
 });
+
+test('serves task topics, task detail, and manual task deletion', async (t) => {
+  const model = await startModel();
+  t.after(async () => model.close());
+  const { app } = await tempApp(t, model.url);
+  const topic = app.store.store.ensureTopic('Bilibili', 'bilibili-mcp');
+  const followup = app.store.store.addTopicTask({
+    topicSlug: topic.slug,
+    title: '检查评论',
+  });
+  const scheduled = app.store.store.addTopicTask({
+    topicSlug: topic.slug,
+    kind: 'scheduled',
+    dueAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    title: '定时检查',
+  });
+
+  const summaryResponse = await fetch(`${app.url}/api/tasks`);
+  assert.equal(summaryResponse.status, 200);
+  const summary = (await summaryResponse.json()) as {
+    topics: Array<{ slug: string; total: number; active: number; scheduled: number }>;
+    total: number;
+  };
+  assert.equal(summary.total, 2);
+  assert.deepEqual(summary.topics[0], {
+    ...topic,
+    total: 2,
+    active: 1,
+    scheduled: 1,
+    done: 0,
+  });
+
+  const detailResponse = await fetch(`${app.url}/api/topics/bilibili-mcp/tasks`);
+  assert.equal(detailResponse.status, 200);
+  const detail = (await detailResponse.json()) as {
+    tasks: Array<{ id: string; kind: string; title: string }>;
+  };
+  assert.deepEqual(
+    detail.tasks.map((task) => task.id),
+    [followup.id, scheduled.id],
+  );
+
+  const deleteResponse = await fetch(`${app.url}/api/tasks/${scheduled.id}`, {
+    method: 'DELETE',
+  });
+  assert.equal(deleteResponse.status, 200);
+  assert.equal(app.store.store.topicTask(scheduled.id), undefined);
+  assert.equal(app.store.store.topicTask(followup.id)?.status, 'pending');
+  const missing = await fetch(`${app.url}/api/tasks/${scheduled.id}`, { method: 'DELETE' });
+  assert.equal(missing.status, 404);
+});
