@@ -402,6 +402,7 @@ const PAGES = {
   chat: { title: '对话', subtitle: '' },
   topics: { title: '历史', subtitle: '历史 / 全部日历' },
   skills: { title: '技能', subtitle: 'Kolorbot Skill / 通用 Agent Skills' },
+  'agent-skills': { title: 'Agent 技能', subtitle: 'Agent 专属技能 / agent/skills' },
   tasks: { title: '任务', subtitle: '话题任务 / 定时任务' },
   models: { title: '模型', subtitle: '厂商集成 / OpenAI v1 / 代码接入' },
   memory: { title: '设定', subtitle: 'AI 人设 / AI.md' },
@@ -410,20 +411,20 @@ const PAGES = {
 function pageFromHash() {
   if (location.hash.startsWith('#/topics')) return 'topics';
   if (location.hash.startsWith('#/tasks')) return 'tasks';
-  const match = /^#\/(chat|skills|models|memory)$/.exec(location.hash);
+  const match = /^#\/(chat|skills|agent-skills|models|memory)$/.exec(location.hash);
   return match === null ? 'chat' : match[1];
 }
 
 function showPage(name, syncHash = true) {
   if (!(name in PAGES)) name = 'chat';
   const changed = state.page !== name;
+  const pageId = name === 'agent-skills' ? 'skills' : name;
   state.page = name;
   for (const page of document.querySelectorAll('.page')) {
-    page.classList.toggle('hidden', page.id !== `page-${name}`);
+    page.classList.toggle('hidden', page.id !== `page-${pageId}`);
   }
-  const activePage = name === 'topics' ? 'chat' : name;
   for (const item of document.querySelectorAll('.sidebar-nav [data-page]')) {
-    item.classList.toggle('active', item.dataset.page === activePage);
+    item.classList.toggle('active', item.dataset.page === name);
   }
   if (syncHash) {
     if (name === 'topics') {
@@ -444,9 +445,13 @@ function showPage(name, syncHash = true) {
     void routeTasks();
     return;
   }
+  if (name === 'skills' || name === 'agent-skills') {
+    state.skillsArea = name === 'agent-skills' ? 'agent' : 'main';
+    if (changed) void loadSkills();
+    return;
+  }
   if (!changed) return;
-  if (name === 'skills') void loadSkills();
-  else if (name === 'models') void loadProviders();
+  if (name === 'models') void loadProviders();
   else if (name === 'memory') void loadMemory();
   else if (state.live === null) renderMessages(false);
 }
@@ -455,9 +460,9 @@ function renderHeader() {
   const session = state.session;
   const topic = state.currentTopic;
   const page = PAGES[state.page] ?? PAGES.chat;
-  const isAgentSkills = state.page === 'skills' && state.skillsArea === 'agent';
+  const isAgentSkills = state.page === 'agent-skills';
   $('#session-title').textContent =
-    state.page === 'chat' ? (topic?.name ?? '对话') : isAgentSkills ? 'Agent Skill' : page.title;
+    state.page === 'chat' ? (topic?.name ?? '对话') : isAgentSkills ? 'Agent 技能' : page.title;
   $('#session-meta').textContent =
     state.page === 'chat'
       ? session
@@ -2453,13 +2458,14 @@ function wire() {
   for (const item of document.querySelectorAll('.sidebar-nav [data-page]')) {
     item.addEventListener('click', () => {
       const page = item.dataset.page;
-      if (page === 'skills') {
-        state.skillsArea = 'main';
-        if (state.page === 'skills') {
+      if (page === 'skills' || page === 'agent-skills') {
+        const area = page === 'agent-skills' ? 'agent' : 'main';
+        if (state.page === page) {
+          state.skillsArea = area;
           renderHeader();
           void loadSkills();
         } else {
-          showPage('skills');
+          showPage(page);
         }
         return;
       }
@@ -2473,17 +2479,7 @@ function wire() {
   for (const item of document.querySelectorAll('[data-agent-page]')) {
     item.addEventListener('click', () => {
       closeAgentMenu();
-      if (item.dataset.agentPage === 'models') openModels();
-      else if (item.dataset.agentPage === 'topics') showPage('topics');
-      else if (item.dataset.agentPage === 'agent-skills') {
-        state.skillsArea = 'agent';
-        if (state.page === 'skills') {
-          renderHeader();
-          void loadSkills();
-        } else {
-          showPage('skills');
-        }
-      } else openMemory();
+      if (item.dataset.agentPage === 'memory') openMemory();
     });
   }
   document.addEventListener('click', (event) => {

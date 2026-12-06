@@ -118,7 +118,7 @@ npm run web -- --host 0.0.0.0
 
 ![工具调用](docs/tool-call.png)
 
-移动端顶部左侧的三条杠打开侧栏菜单（品牌 + 对话/技能/任务/模型）。
+移动端顶部左侧的三条杠打开侧栏菜单（品牌 + 对话/技能/模型/任务/历史/Agent 技能，带两条分组分割线）。
 
 ![移动端](docs/mobile.png)
 
@@ -126,12 +126,12 @@ npm run web -- --host 0.0.0.0
 - **对话页只显示今天**：按消息的本地创建日期过滤；历史记录全在「历史」页。
 - **空输出续写**：AI 自然结束（非手动停止），且最后一条 assistant 内容为空，或停在 tool 结果后没有最终 assistant 时，自动以用户身份发送 `Next.`，显示在对话里；自动 `Next.` 本身不会再次触发，避免循环。
 - **后台 Bash**：`bash` 支持 `wait: true`，命令后台运行并按首个参数生成任务名（冲突时 `_2`、`_3`）；完成后若 AI 已空闲，会自动发送 `<任务名> has done.`；最多同时运行 8 个，重启不保留。
-- **历史页**：左下角智能体卡片的「⋯」→「历史」进入；直接显示所有月份日历（所有话题合并），紫色日期可点开当天**全部话题**的聊天记录和当天记忆。
+- **历史页**：侧栏「历史」进入；直接显示所有月份日历（所有话题合并），紫色日期可点开当天**全部话题**的聊天记录和当天记忆。
 - **话题分段**：每条用户消息先判定话题；切换时插入话题分割线并换新上下文。详见 [单对话、话题与记忆](#单对话话题与记忆)。
 - 模型：侧栏「技能」下面的「模型」管理提供商（大语言模型 / 语音 / 图片 / 视频；厂商集成、OpenAI v1、代码接入），输入框上方的下拉框随时切换当前聊天模型。
 - 设定：侧栏底部 agent 卡片的「⋯」→「设定」管理 AI.md，可用 `/self-md-update` / `/self-md-tell …` 创建或更新；页面不再显示日记项。
 - 输入框输入 `/` 会弹出指令补全（`/self-md-update`、`/self-md-tell`、`/update-daily-memory`），点击自动填充。
-- 技能：侧栏「技能」查看 Kolorbot Skill 和通用 Agent Skills；Agent Skill 在左下角智能体卡片的「⋯」里。每个话题的第一条消息会带 `<system-skills>`，AI 用 `skills(id)` 工具读详情。
+- 技能：侧栏「技能」查看 Kolorbot Skill 和通用 Agent Skills；Agent 专属技能在侧栏「Agent 技能」。每个话题的第一条消息会带 `<system-skills>`，AI 用 `skills(id)` 工具读详情。
 - 技能里的 Do：带 `do.mjs` 的技能在列表里显示 **Do** 标识，AI 会得到 `<skill_id>_do` 工具；点开技能详情查看 SKILL.md。
 - 聊天：流式输出、工具调用卡片（**默认折叠**，点开看参数 / 结果 / 状态）、停止按钮、思考时的三个点。运行中继续输入并按 Enter 会先排队，等这一轮结束后自动发出。每次工具调用前后的文字各自成段；AI 回复**边出边渲染 Markdown**。
 - 断线不丢回答：一轮对话在服务端跑，关闭标签页、刷新、切网都只是断开镜像；回来时从服务端缓冲回放整轮。同一时间只允许一轮，重复发送返回 409。
@@ -664,13 +664,13 @@ review - 按仓库规范审阅 diff……
 
 ### 技能的三个组
 
-Web 端把技能分成三组，侧栏「技能」页展示 Kolorbot Skill 和通用 Agent Skills；Agent Skill 从智能体卡片「⋯」进入：
+Web 端把技能分成三组，侧栏「技能」页展示 Kolorbot Skill 和通用 Agent Skills；Agent 专属技能在侧栏「Agent 技能」：
 
 | 组 | 目录 | 说明 |
 | --- | --- | --- |
 | Kolorbot Skill | `<home>/skills`（`KOLOR_KOLORBOT_SKILLS_DIR`）+ 源码 `inner/skills` | 侧栏技能页上半部分；内置技能也归到这里 |
 | 通用 Agent Skills | `~/.agents/skills`（`KOLOR_SKILLS_DIR` 可覆盖） | 侧栏技能页下半部分 |
-| Agent Skill | `<home>/agent/skills`（`KOLOR_USER_SKILLS_DIR` 可覆盖） | 左下角智能体卡片「⋯」→「Agent Skill」 |
+| Agent Skill | `<home>/agent/skills`（`KOLOR_USER_SKILLS_DIR` 可覆盖） | 侧栏「Agent 技能」 |
 
 - 技能按 `<目录>/<id>/SKILL.md` 组织；同名技能按 **Agent Skill → Kolorbot Skill → 内置 → 通用 Agent Skills** 的优先级取第一个，不会重复注入。
 - 所有目录的 `do.mjs` 都会在启动时加载；同一个技能 id 只保留优先级最高的目录。

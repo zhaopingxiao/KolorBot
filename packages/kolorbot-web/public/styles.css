@@ -1872,3 +1872,5 @@ button:focus-visible {
 .task-title { color: #0f172a; font-size: 13px; font-weight: 550; line-height: 1.45; }
 .task-detail { margin-top: 4px; color: #64748b; font-size: 12px; line-height: 1.55; white-space: pre-wrap; }
 .task-item .grow { min-width: 0; }
+/* Sidebar section dividers */
+.nav-divider { height: 1px; margin: 7px 12px; background: #e5e7eb; }
