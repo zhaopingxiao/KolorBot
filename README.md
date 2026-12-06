@@ -283,7 +283,29 @@ export async function activate(api) {
 | `api.registerCommand(...)` | 同 `api.command` |
 | `api.env` | 合并后的进程环境（含提供商 key 环境变量） |
 | `api.skillDir` / `api.skillId` | 当前技能目录和 id |
+| `api.settings({ load, actions })` | 注册技能设置页；存在时技能条右侧显示齿轮图标 |
 | `api.onDispose(fn)` | 应用关闭时清理浏览器/连接等资源 |
+
+设置页返回结构：
+
+```js
+api.settings({
+  load: () => ({
+    title: 'BrowserUse 设置',
+    description: '...',
+    images: [{ url: '/api/skill-assets/my-skill/shots/a.png', label: 'a.png' }],
+    links: [{ label: '打开实时预览', url: 'http://127.0.0.1:9223/', primary: true }],
+    actions: [{ id: 'clear', label: '清理全部结果图', confirm: true, danger: true }],
+  }),
+  actions: {
+    clear() {
+      // 清理文件；返回 undefined 时自动重新加载 load()
+    },
+  },
+});
+```
+
+技能图片通过 `/api/skill-assets/<skill-id>/<path>` 提供，只允许图片类型。
 
 工具名直接使用技能目录 id，例如 `deepseek-search_do`、`browseruse_do`。
 
@@ -968,6 +990,9 @@ const removeField = kb.setGlobal('myField', 123);
 | GET | `/api/skill-code` | 带 `code/index.js` 的浏览器插件技能列表 |
 | GET | `/skill-code/:id/*` | 读取技能 `code/` 下的插件文件 |
 | GET | `/api/skills/:id` | 技能详情（SKILL.md + 文件列表 + do 命令） |
+| GET | `/api/skills/:id/settings` | do 技能设置页数据 |
+| POST | `/api/skills/:id/settings/:action` | 执行设置页动作 |
+| GET | `/api/skill-assets/:id/*` | 技能设置页图片 |
 
 
 | POST | `/api/chat` | SSE 事件流，body 只有 `{ text }`；服务端先判定话题，再开始 turn；重复请求 409 |

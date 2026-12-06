@@ -18,6 +18,7 @@ test('loads do commands and exposes <skill>_do({ command, args })', async () => 
         'export function activate(api) {',
         "  api.command('echo', (args) => `echo:${args.text}`, { description: 'Echo text' });",
         "  api.command('sum', (args) => String(Number(args.a) + Number(args.b)));",
+        "  api.settings({ load: () => ({ title: 'Echo 设置', text: 'settings text', actions: [{ id: 'clear', label: '清理' }] }), actions: { clear: () => ({ title: '已清理', text: 'cleared' }) } });",
         '}',
         '',
       ].join('\n'),
@@ -26,7 +27,13 @@ test('loads do commands and exposes <skill>_do({ command, args })', async () => 
     const registry = new SkillsRegistry({ root });
     const doSkills = await DoSkills.load(registry);
     assert.equal(doSkills.hasDo('echo-skill'), true);
+    assert.equal(doSkills.hasSettings('echo-skill'), true);
     assert.deepEqual(doSkills.commandNames('echo-skill'), ['echo', 'sum']);
+    const initial = await doSkills.settingsView('echo-skill');
+    assert.equal(initial.title, 'Echo 设置');
+    assert.equal(initial.text, 'settings text');
+    const cleared = await doSkills.runSettingsAction('echo-skill', 'clear');
+    assert.equal(cleared.title, '已清理');
 
     const tool = doSkills.tools()[0];
     assert.ok(tool);

@@ -1714,6 +1714,21 @@ function skillListItem(skill) {
   grow.appendChild(name);
   grow.appendChild(el('div', 'list-sub', skill.description));
   item.appendChild(grow);
+  if (skill.hasSettings === true) {
+    const button = el('button', 'skill-settings-button');
+    button.type = 'button';
+    button.title = `设置 ${skill.name}`;
+    button.setAttribute('aria-label', `设置 ${skill.name}`);
+    const icon = document.createElement('img');
+    icon.src = '/icons/setting.svg';
+    icon.alt = '';
+    button.appendChild(icon);
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      void openSkillSettings(skill);
+    });
+    item.appendChild(button);
+  }
   item.style.cursor = 'pointer';
   item.addEventListener('click', async () => {
     const loaded = await api(`/api/skills/${encodeURIComponent(skill.id)}`);
@@ -1721,6 +1736,97 @@ function skillListItem(skill) {
     $('#skill-detail').classList.remove('hidden');
   });
   return item;
+}
+
+let skillSettingsSkill = null;
+
+async function openSkillSettings(skill) {
+  try {
+    const data = await api(`/api/skills/${encodeURIComponent(skill.id)}/settings`);
+    skillSettingsSkill = skill;
+    renderSkillSettings(skill, data?.settings ?? {});
+    $('#skill-settings-modal').classList.remove('hidden');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+function closeSkillSettings() {
+  $('#skill-settings-modal').classList.add('hidden');
+  skillSettingsSkill = null;
+}
+
+function renderSkillSettings(skill, settings) {
+  $('#skill-settings-title').textContent = settings.title ?? skill.name;
+  const body = $('#skill-settings-body');
+  body.innerHTML = '';
+  if (settings.description) body.appendChild(el('p', '', settings.description));
+  if (settings.text) {
+    const pre = el('pre', 'skill-detail');
+    pre.textContent = settings.text;
+    body.appendChild(pre);
+  }
+  const images = settings.images ?? [];
+  if (images.length > 0) {
+    const grid = el('div', 'skill-settings-images');
+    for (const image of images) {
+      const figure = el('figure', 'skill-settings-image');
+      const img = document.createElement('img');
+      img.src = image.url;
+      img.alt = image.label ?? '';
+      img.loading = 'lazy';
+      figure.appendChild(img);
+      if (image.label) figure.appendChild(el('figcaption', '', image.label));
+      grid.appendChild(figure);
+    }
+    body.appendChild(grid);
+  } else if (settings.title !== undefined) {
+    body.appendChild(el('p', 'topic-empty', '暂无内容。'));
+  }
+  const links = settings.links ?? [];
+  if (links.length > 0) {
+    const row = el('div', 'skill-settings-links');
+    for (const link of links) {
+      const a = document.createElement('a');
+      a.href = link.url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = link.label;
+      if (link.primary === true) a.className = 'primary';
+      row.appendChild(a);
+    }
+    body.appendChild(row);
+  }
+  const actions = settings.actions ?? [];
+  if (actions.length > 0) {
+    const row = el('div', 'skill-settings-actions');
+    for (const action of actions) {
+      const button = el('button', action.danger === true ? 'danger' : '', action.label);
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        if (action.confirm === true && !window.confirm(`${action.label}？`)) return;
+        void runSkillSettingsAction(skill, action, button);
+      });
+      row.appendChild(button);
+    }
+    body.appendChild(row);
+  }
+}
+
+async function runSkillSettingsAction(skill, action, button) {
+  button.disabled = true;
+  try {
+    const data = await api(
+      `/api/skills/${encodeURIComponent(skill.id)}/settings/${encodeURIComponent(action.id)}`,
+      { method: 'POST' },
+    );
+    renderSkillSettings(skill, data?.settings ?? {});
+    toast('操作完成');
+  } catch (error) {
+    toast(error.message, 'error');
+  } finally {
+    button.disabled = false;
+  }
 }
 
 /* ---------------- models & providers ---------------- */
@@ -2184,7 +2290,12 @@ function wire() {
       closeDrawers();
       closeAgentMenu();
       hideCommandMenu();
+      closeSkillSettings();
     }
+  });
+  $('#skill-settings-close').addEventListener('click', closeSkillSettings);
+  $('#skill-settings-modal').addEventListener('click', (event) => {
+    if (event.target === $('#skill-settings-modal')) closeSkillSettings();
   });
   const desktop = window.matchMedia('(min-width: 901px)');
   desktop.addEventListener('change', (event) => {

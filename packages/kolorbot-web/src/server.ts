@@ -1,4 +1,4 @@
-﻿import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -161,6 +161,7 @@ const STATIC_FILES = new Map<string, string>([
   ['/icons/skills.svg', 'icons/skills.svg'],
   ['/icons/models.svg', 'icons/models.svg'],
   ['/icons/memory.svg', 'icons/memory.svg'],
+  ['/icons/setting.svg', 'icons/setting.svg'],
 ]);
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -175,6 +176,7 @@ const CONTENT_TYPES: Record<string, string> = {
   'icons/skills.svg': 'image/svg+xml',
   'icons/models.svg': 'image/svg+xml',
   'icons/memory.svg': 'image/svg+xml',
+  'icons/setting.svg': 'image/svg+xml',
 };
 
 const AVATAR_TYPES: Record<string, string> = {
@@ -797,6 +799,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         ...skill,
         hasCode: codeSkillIds.has(skill.id),
         hasDo: doSkills.hasDo(skill.id),
+        hasSettings: doSkills.hasSettings(skill.id),
         doCommands: doSkills.commandNames(skill.id),
       }));
       const roots = (['user', 'kolorbot', 'builtin', 'agents'] as const).map((source) => {
@@ -843,9 +846,55 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
           ...skill,
           hasCode: skillsRegistry.codeSkills().some((entry) => entry.id === id),
           hasDo: doSkills.hasDo(id),
+          hasSettings: doSkills.hasSettings(id),
           doCommands: doSkills.commandNames(id),
         },
       });
+      return;
+    }
+
+    const skillSettingsMatch = /^\/api\/skills\/([^/]+)\/settings$/.exec(pathname);
+    if (skillSettingsMatch !== null && method === 'GET') {
+      const id = decodeURIComponent(skillSettingsMatch[1] as string);
+      if (!doSkills.hasSettings(id)) throw new HttpError(404, `skill "${id}" has no settings`);
+      sendJson(response, 200, { settings: await doSkills.settingsView(id) });
+      return;
+    }
+
+    const skillSettingsActionMatch = /^\/api\/skills\/([^/]+)\/settings\/([A-Za-z0-9._-]+)$/.exec(
+      pathname,
+    );
+    if (skillSettingsActionMatch !== null && method === 'POST') {
+      const id = decodeURIComponent(skillSettingsActionMatch[1] as string);
+      const action = decodeURIComponent(skillSettingsActionMatch[2] as string);
+      if (!doSkills.hasSettings(id)) throw new HttpError(404, `skill "${id}" has no settings`);
+      sendJson(response, 200, { settings: await doSkills.runSettingsAction(id, action) });
+      return;
+    }
+
+    const skillAssetMatch = /^\/api\/skill-assets\/([^/]+)\/(.+)$/.exec(pathname);
+    if (skillAssetMatch !== null && method === 'GET') {
+      const id = decodeURIComponent(skillAssetMatch[1] as string);
+      const relativePath = decodeURIComponent(skillAssetMatch[2] as string).replace(/\\/g, '/');
+      const skillDir = doSkills.skillDir(id);
+      if (skillDir === undefined) throw new HttpError(404, 'skill asset not found');
+      const root = resolve(skillDir);
+      const file = resolve(root, relativePath);
+      if (!file.startsWith(`${root}${sep}`)) throw new HttpError(404, 'skill asset not found');
+      const type = AVATAR_TYPES[extname(file).toLowerCase()];
+      if (type === undefined) throw new HttpError(404, 'skill asset not found');
+      let body: Buffer;
+      try {
+        body = readFileSync(file);
+      } catch {
+        throw new HttpError(404, 'skill asset not found');
+      }
+      response.writeHead(200, {
+        'content-type': type,
+        'content-length': body.length,
+        'cache-control': 'no-store',
+      });
+      response.end(body);
       return;
     }
 

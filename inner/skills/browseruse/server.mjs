@@ -23,7 +23,7 @@
  * Chrome/Edge >= 149; the launch flags enable the feature.
  */
 import { createServer } from 'node:http';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
@@ -640,6 +640,37 @@ async function closeResources() {
   }
 }
 
+function listShotFiles() {
+  try {
+    return readdirSync(SHOTS_DIR)
+      .filter((name) => /\.(?:png|jpe?g|webp|gif)$/i.test(name))
+      .map((name) => {
+        const path = join(SHOTS_DIR, name);
+        try {
+          return { name, mtime: statSync(path).mtimeMs };
+        } catch {
+          return { name, mtime: 0 };
+        }
+      })
+      .sort((a, b) => b.mtime - a.mtime)
+      .map((entry) => entry.name);
+  } catch {
+    return [];
+  }
+}
+
+function clearShotFiles() {
+  let removed = 0;
+  for (const name of listShotFiles()) {
+    try {
+      unlinkSync(join(SHOTS_DIR, name));
+      removed += 1;
+    } catch {
+      // Ignore a file that disappeared during cleanup.
+    }
+  }
+  return removed;
+}
 function shutdown() {
   void closeResources().then(() => process.exit(0));
 }
@@ -711,4 +742,7 @@ export {
   listWebMcpTools,
   callWebMcpTool,
   closeResources,
+  listShotFiles,
+  clearShotFiles,
+  viewAddress,
 };

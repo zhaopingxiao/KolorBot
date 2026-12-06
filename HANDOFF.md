@@ -159,6 +159,8 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - Web 技能页（侧栏）显示 Kolorbot Skill、通用 Agent Skills；Agent Skill 独立从智能体菜单进入。
 - 技能目录的 `do.mjs` 导出 `activate(api)`；`api.command(name, handler)` 注册命令，AI 得到 `<skill_id>_do({ command, args })`。
 - Web 技能页的 Do 技能显示 **Do** 标识；详情显示 SKILL.md。
+- `api.settings({ load, actions })` 注册设置页；注册后技能条右侧出现 `icons/setting.svg` 齿轮。`load` 返回 images/links/actions，POST 动作后刷新。
+- BrowserUse 设置页列出 `shots/` 全部结果图，支持一键清理，并提供实时预览链接；DeepSeek 搜索不注册设置页。
 - MCP 功能已移除：不再读取 `kolor.json`，不再有 MCP 页面/API/工具。
 
 ### 3.6 提供商与模型
@@ -252,8 +254,8 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 打包前需要把源码 `packages/kolorbot-web/public` 和 `inner/` 复制到 `staging/`；当前构建脚本会读取 `staging/public`。
 - 当前 release：
   - 版本 0.4.0
-  - 大小 136,389,120 bytes
-  - SHA256 `3F279E9E9CE3B9A52A1209F158970248F5A5E2B06CDDDB8E54AE68C2ADB6A063`
+  - 大小 136,397,824 bytes
+  - SHA256 `1B7923EA423FA051DBF9CE8B586995490F3877ED4F53625674DEFE4A962550CC`
 - 运行中的 `KolorBotMain.exe` 会锁住输出文件；打包前先关闭旧进程，或先改名旧 exe 再构建。
 - 未显式指定端口时，CLI、release 和 `restart.cmd` 都按 **3399 → 3420 → 随机** 选择；显式 `--port` / `KOLOR_WEB_PORT` 不回退。
 
@@ -324,6 +326,9 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 | POST | `/api/sessions/import` | 导入 |
 | GET | `/api/skills` | 技能列表 + 分组/categories + 签名 + hasDo/doCommands |
 | GET | `/api/skills/:id` | 技能详情 |
+| GET | `/api/skills/:id/settings` | do 技能设置页数据 |
+| POST | `/api/skills/:id/settings/:action` | 执行设置动作 |
+| GET | `/api/skill-assets/:id/*` | 技能设置页图片 |
 
 
 | POST | `/api/chat` | SSE 聊天；turn 在 broker 里跑 |
@@ -426,7 +431,7 @@ pnpm test
 - 新记忆文件：agent/memory/<slug>.md 话题主文件 + memory/segment/<YYYY-MM-DD-HH-mm>.md 记录；write_topic_note 只在整理任务启用。
 - 默认端口：3399 → 3420 → 随机；显式 --port / KOLOR_WEB_PORT 不回退。
 - Electron 桌面端已删除，暂停使用。
-- 测试 133/133；release SHA256 3F279E9E9CE3B9A52A1209F158970248F5A5E2B06CDDDB8E54AE68C2ADB6A063。
+- 测试 133/133；release SHA256 1B7923EA423FA051DBF9CE8B586995490F3877ED4F53625674DEFE4A962550CC。
 - 代码已推送到 https://github.com/zhaopingxiao/KolorBot.git。
 ```
 

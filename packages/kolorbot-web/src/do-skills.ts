@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+﻿import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ToolDefinition } from 'kolorbot-agent-loop';
@@ -21,11 +21,26 @@ interface DoCommand {
   handler: DoCommandHandler;
 }
 
+export interface DoSettingsView {
+  title?: string;
+  description?: string;
+  text?: string;
+  images?: Array<{ url: string; label?: string }>;
+  links?: Array<{ label: string; url: string; primary?: boolean }>;
+  actions?: Array<{ id: string; label: string; confirm?: boolean; danger?: boolean }>;
+}
+
+export interface DoSettings {
+  load?: () => DoSettingsView | Promise<DoSettingsView>;
+  actions?: Record<string, () => DoSettingsView | Promise<DoSettingsView> | void | Promise<void>>;
+}
+
 interface DoSkill {
   id: string;
   name: string;
   dir: string;
   commands: Map<string, DoCommand>;
+  settings?: DoSettings;
   dispose: Array<() => void | Promise<void>>;
 }
 
@@ -40,6 +55,7 @@ export interface DoSkillApi {
   env: NodeJS.ProcessEnv;
   command(name: string, handler: DoCommandHandler, options?: DoCommandOptions): void;
   registerCommand(name: string, handler: DoCommandHandler, options?: DoCommandOptions): void;
+  settings(settings: DoSettings): void;
   onDispose(handler: () => void | Promise<void>): void;
 }
 
@@ -86,6 +102,9 @@ export class DoSkills {
             addCommand(record, name, handler, commandOptions),
           registerCommand: (name, handler, commandOptions) =>
             addCommand(record, name, handler, commandOptions),
+          settings: (settings) => {
+            record.settings = settings;
+          },
           onDispose: (handler) => record.dispose.push(handler),
         };
         const activate =
@@ -101,8 +120,11 @@ export class DoSkills {
             if (typeof value === 'function') addCommand(record, name, value as DoCommandHandler);
           }
         }
-        if (record.commands.size > 0) doSkills.#skills.set(skill.id, record);
-        else options.logger?.(`do skill "${skill.id}" registered no commands`);
+        if (record.commands.size > 0 || record.settings !== undefined) {
+          doSkills.#skills.set(skill.id, record);
+        } else {
+          options.logger?.(`do skill "${skill.id}" registered no commands`);
+        }
       } catch (error) {
         options.logger?.(`could not load do skill "${skill.id}"`, error);
       }
@@ -116,6 +138,31 @@ export class DoSkills {
 
   commandNames(id: string): string[] {
     return [...(this.#skills.get(id)?.commands.keys() ?? [])];
+  }
+
+  hasSettings(id: string): boolean {
+    return this.#skills.get(id)?.settings !== undefined;
+  }
+
+  async settingsView(id: string): Promise<DoSettingsView> {
+    const skill = this.#skills.get(id);
+    if (skill?.settings === undefined) throw new Error(`do skill "${id}" has no settings page`);
+    const view = skill.settings.load === undefined ? {} : await skill.settings.load();
+    return normalizeSettingsView(view, skill.name);
+  }
+
+  async runSettingsAction(id: string, action: string): Promise<DoSettingsView> {
+    const skill = this.#skills.get(id);
+    const handler = skill?.settings?.actions?.[action];
+    if (handler === undefined) throw new Error(`unknown settings action "${action}"`);
+    const result = await handler();
+    if (isSettingsView(result)) return normalizeSettingsView(result, skill?.name ?? id);
+    return this.settingsView(id);
+  }
+
+  /** Absolute skill directory, used by the generic skill asset route. */
+  skillDir(id: string): string | undefined {
+    return this.#skills.get(id)?.dir;
   }
 
   tools(): ToolDefinition[] {
@@ -205,4 +252,41 @@ function normalizeResult(result: unknown): DoCommandResult {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isSettingsView(value: unknown): value is DoSettingsView {
+  return isRecord(value);
+}
+
+function normalizeSettingsView(value: DoSettingsView, fallbackTitle: string): DoSettingsView {
+  const view: DoSettingsView = {
+    title: typeof value.title === 'string' && value.title.trim() !== '' ? value.title : fallbackTitle,
+    ...(typeof value.description === 'string' ? { description: value.description } : {}),
+    ...(typeof value.text === 'string' ? { text: value.text } : {}),
+    ...(Array.isArray(value.images)
+      ? {
+          images: value.images.filter(
+            (image): image is { url: string; label?: string } =>
+              isRecord(image) && typeof image.url === 'string',
+          ),
+        }
+      : {}),
+    ...(Array.isArray(value.links)
+      ? {
+          links: value.links.filter(
+            (link): link is { label: string; url: string; primary?: boolean } =>
+              isRecord(link) && typeof link.label === 'string' && typeof link.url === 'string',
+          ),
+        }
+      : {}),
+    ...(Array.isArray(value.actions)
+      ? {
+          actions: value.actions.filter(
+            (action): action is { id: string; label: string; confirm?: boolean; danger?: boolean } =>
+              isRecord(action) && typeof action.id === 'string' && typeof action.label === 'string',
+          ),
+        }
+      : {}),
+  };
+  return view;
 }

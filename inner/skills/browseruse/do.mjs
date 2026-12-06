@@ -8,6 +8,9 @@ import {
   listWebMcpTools,
   callWebMcpTool,
   closeResources,
+  listShotFiles,
+  clearShotFiles,
+  viewAddress,
 } from './server.mjs';
 
 export function activate(api) {
@@ -19,5 +22,30 @@ export function activate(api) {
   api.command('evaluate', (args) => evaluateJs(args), { description: 'Run JavaScript in the page' });
   api.command('webmcp_list', () => listWebMcpTools(), { description: 'List page WebMCP tools' });
   api.command('webmcp_call', (args) => callWebMcpTool(args), { description: 'Call a page WebMCP tool' });
+
+  api.settings({
+    load() {
+      const images = listShotFiles().map((name) => ({
+        url: `/api/skill-assets/${encodeURIComponent(api.skillId)}/shots/${encodeURIComponent(name)}`,
+        label: name,
+      }));
+      return {
+        title: 'BrowserUse 设置',
+        description: '查看这次会话保存的所有结果图，清理截图，或打开实时预览。',
+        images,
+        links: [{ label: '打开实时预览', url: viewAddress(), primary: true }],
+        actions:
+          images.length === 0
+            ? []
+            : [{ id: 'clear', label: '清理全部结果图', confirm: true, danger: true }],
+      };
+    },
+    actions: {
+      clear() {
+        clearShotFiles();
+      },
+    },
+  });
+
   api.onDispose(closeResources);
 }
