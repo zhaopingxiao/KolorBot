@@ -1,4 +1,4 @@
-# KolorBot 项目交接
+﻿# KolorBot 项目交接
 
 > 项目路径：`D:\code\kolorbot`
 >
@@ -10,7 +10,7 @@
 >
 > 代码基线：当前 `origin/main`（具体提交见 `git log`）
 >
-> 当前状态：`pnpm build` / `pnpm test` 全部通过（133 个测试），单对话 + 话题驱动；Windows 单文件 release 已更新。
+> 当前状态：`pnpm build` / `pnpm test` 全部通过（136 个测试），单对话 + 话题驱动；Windows 单文件 release 已更新。
 
 ## 1. 这个项目是什么
 
@@ -130,6 +130,21 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 10 分钟静默仍作为兜底；主对话每轮结束后还会扫描除当前 segment 外的 pending segment，补做切换时漏掉的整理。
 - 历史页补写、UI `/update-daily-memory` 也走独立整理 Agent（`/api/diary/organize`）。
 
+### 3.4.1 心跳
+
+- 默认周期：上一次心跳或用户任务完成后 **50 分钟**；每轮普通 `/api/chat` 在 finally 里调用 `heartbeat.noteActivity()` 重排。
+- 状态持久化在 `conversation.db` 的 `conversation_meta`，key 为 `heartbeat`；重启后继续。
+- 心跳使用独立的 `heartbeatPool`，上下文为空，不写主对话；只保留文件/工作区改动。
+- 每次心跳：
+  1. 读取 `~/.kolorbot/agent/HEARTBEAT.md`（内容直接放进心跳消息，最多 32 KB）；
+  2. 有任务就执行；
+  3. 用 `get-day-do` / `get-topic-do` / `get-topic-list` 查看今天做了什么和需要继续的事；
+  4. 可调用 `heartbeat_time` / `heartbeat_break`。
+- `heartbeat_time({ time: "HH:mm" })`：每天的时间；`heartbeat_time({ date: "YYYY-MM-DD", time: "HH:mm" })`：某天的时间。
+- `heartbeat_break()`：取消指定目标；如果下一次心跳已经被拉到目标时间，会恢复 50 分钟周期。
+- 目标时间在 `/api/heartbeat` 可见；若某次心跳距目标 ≤52 分钟，会把这次心跳延迟到目标时间。
+- 目标在 52 分钟内时，用户任务完成后的重排也会直接排到目标，而不是固定 50 分钟后。
+
 ### 3.5 技能与 MCP（`kolorbot-skills`）
 
 三组技能：
@@ -237,8 +252,8 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 打包前需要把源码 `packages/kolorbot-web/public` 和 `inner/` 复制到 `staging/`；当前构建脚本会读取 `staging/public`。
 - 当前 release：
   - 版本 0.4.0
-  - 大小 136,378,368 bytes
-  - SHA256 `5B021F2FDE5B6E6060AB6476300E5DA44DCFBDADA7E3A2D4AEDDDDE83B0AB21D`
+  - 大小 136,392,192 bytes
+  - SHA256 `5E8656510D3ABDF63D96351D38CF43CA3EEA3316D5E9C03D790BFE085381C004`
 - 运行中的 `KolorBotMain.exe` 会锁住输出文件；打包前先关闭旧进程，或先改名旧 exe 再构建。
 - 未显式指定端口时，CLI、release 和 `restart.cmd` 都按 **3399 → 3420 → 随机** 选择；显式 `--port` / `KOLOR_WEB_PORT` 不回退。
 
@@ -267,6 +282,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
     ├── conversation.db   # topics / segments / messages
     ├── skills/           # Agent Skill
     ├── AI.md             # 固定头部 + 性格/自我认知
+    ├── HEARTBEAT.md      # 心跳任务说明（可选）
     ├── memory/
     │   ├── <slug>.md                  # 话题主文件
     │   └── segment/<YYYY-MM-DD-HH-mm>.md
@@ -291,6 +307,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 | PUT | `/api/model` | 切换当前模型 |
 | GET | `/api/conversation` | 当前单对话的 topics / segments / messages |
 | GET/PUT | `/api/memory` | AI.md + 旧日记兼容数据；PUT 切换自动整理（UI 已不用） |
+| GET | `/api/heartbeat` | 心跳的 nextAt / lastAt / target |
 | GET | `/api/agent` | Agent 名字、头像路径、`avatarUrl` |
 | GET | `/api/agent/avatar` | 读取 AI.md 指向的本地头像文件 |
 | GET | `/api/calendar` | 所有话题合并后的对话日历 |
@@ -336,12 +353,12 @@ npm run web       # 默认尝试 3399 -> 3420 -> 随机
 当前测试：
 
 ```text
-pnpm test  ✅ 133/133
+pnpm test  ✅ 136/136
   kolorbot-agent-loop 61
   kolorbot-conversation 5
   kolorbot-skills     14
   kolorbot-memory     11
-  kolorbot-web        42
+  kolorbot-web        45
 ```
 
 UI 没有自动化浏览器测试。改 `public/app.js` 后至少手测：发送/流式、话题切换、刷新重连、取消、滚动、Markdown、agent 卡片、指令补全、设定页。
@@ -367,7 +384,7 @@ UI 没有自动化浏览器测试。改 `public/app.js` 后至少手测：发送
 17. **`--host 0.0.0.0` 会暴露无鉴权 UI**。
 18. **静态资源必须进 `STATIC_FILES`**；只放 public 不会自动可访问。
 19. **打包前关掉运行中的 exe**，否则 copyfile EBUSY。
-20. **测试数不要写回旧值**：当前 133（conversation 5；memory 11；agent-loop 61；web 42）。
+20. **测试数不要写回旧值**：当前 136（conversation 5；memory 11；agent-loop 61；web 45）。
 
 ## 8. 已知限制 / 可以继续做
 
@@ -409,7 +426,7 @@ pnpm test
 - 新记忆文件：agent/memory/<slug>.md 话题主文件 + memory/segment/<YYYY-MM-DD-HH-mm>.md 记录；write_topic_note 只在整理任务启用。
 - 默认端口：3399 → 3420 → 随机；显式 --port / KOLOR_WEB_PORT 不回退。
 - Electron 桌面端已删除，暂停使用。
-- 测试 133/133；release SHA256 5B021F2FDE5B6E6060AB6476300E5DA44DCFBDADA7E3A2D4AEDDDDE83B0AB21D。
+- 测试 136/136；release SHA256 5E8656510D3ABDF63D96351D38CF43CA3EEA3316D5E9C03D790BFE085381C004。
 - 代码已推送到 https://github.com/zhaopingxiao/KolorBot.git。
 ```
 

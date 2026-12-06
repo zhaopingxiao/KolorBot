@@ -1,4 +1,4 @@
-# KolorBot
+﻿# KolorBot
 
 <img src="packages/kolorbot-web/public/logo.png" width="76" alt="KolorBot logo" />
 
@@ -14,14 +14,14 @@ KolorBot 是一个 Node.js 智能体（agent）运行时，带本地 Web 聊天�
 - **`kolorbot-conversation`** — 单对话存储：SQLite 里的 topics / segments / messages；切换话题会新建 segment，模型上下文只取当前 segment。
 - **`kolorbot-skills`** — 技能发现：读取技能目录的 Claude 标准 `SKILL.md`，生成 `<system-skills>` 列表。
 - **`kolorbot-memory`** — 记忆：AI.md 设定、时间戳话题记忆文件、`<system-memory>` / `<system-last-message>` 注入块。
-- **`kolorbot-web`** — Web UI + HTTP API：聊天、话题判定、模型提供商、技能/MCP、话题记忆。
+- **`kolorbot-web`** — Web UI + HTTP API：聊天、话题判定、模型提供商、技能/MCP、话题记忆、心跳。
 
 **话题规则**：每条用户消息都会先经过一次轻量话题判定（continue / switch / new）。切换话题时 UI 插入话题分割线，模型上下文从空开始，并在第一条消息里注入：
 
 - `<system-memory>`：AI.md + `agent/memory/<slug>.md` 话题主文件；
 - `<system-last-message>`：上一个话题最后 10 条 user/assistant 文本。
 
-同一话题后续消息不重复注入，只有 AI.md 变更时才重新发送。定时任务功能已暂时移除。
+同一话题后续消息不重复注入，只有 AI.md 变更时才重新发送。心跳是内置的定时任务：默认在上一次心跳或用户任务完成后 50 分钟运行。
 
 只要传入 `apiUrl`、`apiModelName`、`apiKey` 就能跑；工具既可以在进程内注册，也可以来自任意 MCP 服务器。KolorFrame 的本地工具由 agent-loop 默认注册，所以不配置 MCP 时 AI 也有文件/bash/技能能力。
 
@@ -62,7 +62,7 @@ kolorbot/
 ```bash
 pnpm install
 pnpm build
-pnpm test      # 133 个测试
+pnpm test      # 136 个测试
 pnpm demo      # 完全离线：本地假模型 + 本地工具
 ```
 
@@ -471,6 +471,31 @@ agent 卡片的「⋯」→「设定」页面只显示 AI.md。新 segment 的�
 `write_topic_note` / `write_topic` 只在整理任务里启用；普通聊天中调用会返回错误，模型也不应再用 `write_file` 改 `memory/` 目录。
 
 也可以发送 `/update-daily-memory` 立即整理（UI 会调用 `/api/diary/organize`，同样使用独立整理 Agent，不占用主对话）。
+
+### 心跳
+
+心跳是一个后台定时任务，不会占用主对话或把心跳过程写进对话：
+
+- 默认在上一次心跳或用户任务完成后 **50 分钟**运行；
+- 每次心跳先读取 `~/.kolorbot/agent/HEARTBEAT.md`，如果里面有任务就执行；
+- 然后用 `get-day-do` / `get-topic-do` / `get-topic-list` 查看今天做了什么、哪些事情需要继续；
+- 心跳使用独立 Agent 和独立上下文，结束后只保留文件/工作区改动；
+- AI 可以在心跳或普通聊天中调用：
+
+```text
+heartbeat_time({ time: "09:30" })                  # 每天 09:30
+heartbeat_time({ date: "2026-12-08", time: "09:30" }) # 指定某天
+heartbeat_break()                                  # 取消指定时间
+```
+
+- 如果某次心跳距离 `heartbeat_time` 目标在 **52 分钟及以内**，这次心跳会延迟到目标时间执行；普通 50 分钟心跳不受影响；
+- 目标时间保存在 `conversation.db` 的 `conversation_meta` 中，重启后仍有效。
+
+查看状态：
+
+```text
+GET /api/heartbeat
+```
 
 也可以发送 `/update-daily-memory` 立即整理（UI 会调用 `/api/diary/organize`，同样使用独立整理 Agent，不占用主对话）。
 
@@ -1019,13 +1044,13 @@ Content-Type: application/json
 pnpm test
 ```
 
-共 133 个测试：
+共 136 个测试：
 
 - `kolorbot-agent-loop`（61）：SSE 分片、流式工具调用拼装、并行/独占调度、取消、超时、上下文导入校验、真实 HTTP 假模型端到端；KolorFrame 的读写、目录、bash、后台任务、skills、`read_image`。
 - `kolorbot-conversation`（5）：话题复用、segment 切换、消息持久化、最后 10 条文本、未知话题拒绝、默认数据目录。
 - `kolorbot-skills`（14）：frontmatter 解析、列表、描述回退、签名变化、详情与文件列表、`kolor.json` MCP 解析、缺失目录。
 - `kolorbot-memory`（11）：`<system-memory>` / `<system-last-message>`、话题文件、日记片段查找（今天→最近→最早）、1 MiB 截断、`/self-md-*` 命令、话题日记触发文案。
-- `kolorbot-web`（42）：静态页/配置/单对话 API、话题判定与切换、跨天强制分段、话题记忆与上一话题最后 10 条注入、同一话题不重复注入、工具调用落库、`/api/memory`、独立整理 Agent（write_topic_note + 时间戳话题文件）、话题日历/当天片段 API、CLI 子命令、提供商存储与模型切换、外部消息回调、端口 3399 → 3420 → 随机回退、skill code 插件服务、自动整理、今日对话过滤。
+- `kolorbot-web`（45）：静态页/配置/单对话 API、话题判定与切换、跨天强制分段、话题记忆与上一话题最后 10 条注入、同一话题不重复注入、工具调用落库、`/api/memory`、独立整理 Agent（write_topic_note + 时间戳话题文件）、话题日历/当天片段 API、CLI 子命令、提供商存储与模型切换、外部消息回调、端口 3399 → 3420 → 随机回退、skill code 插件服务、自动整理、今日对话过滤。
 
 全部测试不需要网络和 API key。
 

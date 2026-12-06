@@ -18,6 +18,7 @@ import { SingleConversation } from './conversation-session.js';
 import { AgentPool } from './agent-pool.js';
 import { resolveWebConfig, type WebConfig, type WebConfigOverrides } from './config.js';
 import { IdleDiary } from './diary-idle.js';
+import { HeartbeatScheduler, createHeartbeatTools } from './heartbeat.js';
 import {
   HttpError,
   describeError,
@@ -140,6 +141,8 @@ export interface KolorWebServer {
   memory: MemoryStore;
   /** Per-session idle timers that trigger the diary turn. */
   diaryIdle: IdleDiary;
+  /** Persistent 50-minute heartbeat scheduler. */
+  heartbeat: HeartbeatScheduler;
   /** Turns that keep running after the client that started them went away. */
   runs: RunBroker;
   close(): Promise<void>;
@@ -303,17 +306,22 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     },
   });
 
+  /** Assigned after the heartbeat pool is created; tools read it lazily. */
+  let heartbeatScheduler: HeartbeatScheduler | undefined;
+
   const pool = new AgentPool({
     mcpConfigs: () => skillMcpConfigs(skillsRegistry),
     systemPrompt: KOLOR_SYSTEM_PROMPT,
-    toolsForSession: () =>
-      createDiaryTools({
+    toolsForSession: () => [
+      ...createDiaryTools({
         store: store.store,
         workspace: config.agentRoot,
         currentTopicSlug: () => toolsTopicOverride ?? store.current().topic.slug,
         currentSegmentId: () => store.current().segment.id,
         writeEnabled: () => diaryWriteAllowed,
       }),
+      ...(heartbeatScheduler === undefined ? [] : createHeartbeatTools(heartbeatScheduler)),
+    ],
     kolorFrame: {
       root: config.frameRoot,
       skillsRoot: config.skillsDir,
@@ -355,6 +363,28 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     idleMs: diaryIdleMs,
     isEnabled: () => memory.settings().diary.autoAppend,
     onFire: (sessionId) => runDiaryTurn(sessionId),
+    ...(options.logger === undefined ? {} : { logger: options.logger }),
+  });
+
+  /** Isolated agent for one heartbeat turn; it never touches the chat context. */
+  const heartbeatPool = new AgentPool({
+    mcpConfigs: () => skillMcpConfigs(skillsRegistry),
+    systemPrompt: KOLOR_SYSTEM_PROMPT,
+    toolsForSession: () => [
+      ...createDiaryTools({
+        store: store.store,
+        workspace: config.agentRoot,
+        currentTopicSlug: () => store.current().topic.slug,
+        currentSegmentId: () => store.current().segment.id,
+        writeEnabled: () => false,
+      }),
+      ...(heartbeatScheduler === undefined ? [] : createHeartbeatTools(heartbeatScheduler)),
+    ],
+    kolorFrame: {
+      root: config.frameRoot,
+      skillsRoot: config.skillsDir,
+      extraSkillRoots: [config.userSkillsDir, config.kolorbotSkillsDir, config.builtinSkillsDir],
+    },
     ...(options.logger === undefined ? {} : { logger: options.logger }),
   });
 
@@ -734,6 +764,15 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         return;
       }
       throw new HttpError(405, 'method not allowed');
+    }
+
+    if (pathname === '/api/heartbeat' && method === 'GET') {
+      sendJson(response, 200, {
+        nextAt: heartbeatScheduler?.nextAt() ?? null,
+        lastAt: heartbeatScheduler?.lastAt() ?? null,
+        target: heartbeatScheduler?.target() ?? null,
+      });
+      return;
     }
 
     if (pathname === '/api/agent' && method === 'GET') {
@@ -1201,7 +1240,10 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       if (diaryTurn) diaryWriteAllowed = false;
       // Only a user turn restarts the quiet period.
       diaryIdle.noteTurnFinished(session.id);
-      if (!diaryTurn) enqueuePendingSegments(segment.id);
+      if (!diaryTurn) {
+        heartbeatScheduler?.noteActivity();
+        enqueuePendingSegments(segment.id);
+      }
     }
   }
 
@@ -1832,6 +1874,62 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     return { started: true };
   }
 
+  /** Read HEARTBEAT.md; the file is outside the frame workspace on purpose. */
+  function readHeartbeatInstructions(): string {
+    const path = join(config.agentRoot, 'HEARTBEAT.md');
+    if (!existsSync(path)) return '';
+    try {
+      return readFileSync(path, 'utf8').slice(0, 32_000);
+    } catch (error) {
+      options.logger?.('could not read HEARTBEAT.md', error);
+      return '';
+    }
+  }
+
+  function buildHeartbeatMessage(now: Date): string {
+    const instructions = readHeartbeatInstructions().trim();
+    const date = diaryDateKey(now);
+    return [
+      `It is ${now.toLocaleString('sv-SE')}. This is an automatic heartbeat, not a user message.`,
+      '',
+      'HEARTBEAT.md instructions:',
+      instructions === '' ? '(HEARTBEAT.md is missing or empty.)' : instructions,
+      '',
+      'Do this now:',
+      '1. If HEARTBEAT.md contains a task or instruction, carry it out with the available tools.',
+      `2. Call get-day-do({ date: "${date}" }) to read every segment memory written today.`,
+      '3. Use get-topic-list and get-topic-do on relevant topics to see unfinished work, pending next steps, or things that should continue.',
+      '4. Continue anything that clearly needs continuation. Do not invent work when there is nothing to do.',
+      '5. If you want to move a future heartbeat, call heartbeat_time({ time: "HH:mm" }) for daily or heartbeat_time({ date: "YYYY-MM-DD", time: "HH:mm" }) for one day. Call heartbeat_break to cancel that target.',
+      'Reply with a short summary of what you did, or "No heartbeat action." when nothing was needed.',
+    ].join('\n');
+  }
+
+  /** Run one heartbeat in an isolated agent. Returns false when it must retry. */
+  async function runHeartbeat(): Promise<boolean> {
+    const target = activeTarget();
+    if (target === undefined) {
+      options.logger?.('skipped heartbeat: no usable model');
+      return false;
+    }
+    if (runs.isRunning(store.id)) return false;
+    const agentId = `heartbeat-${randomUUID()}`;
+    try {
+      await heartbeatPool.ensureSignature();
+      const agent = await heartbeatPool.get(agentId, [], target);
+      for await (const _event of agent.stream(buildHeartbeatMessage(new Date()))) {
+        // The heartbeat runs in the background; only its file/workspace
+        // changes and the scheduling tools are kept.
+      }
+      return true;
+    } catch (error) {
+      options.logger?.('heartbeat worker failed', error);
+      return false;
+    } finally {
+      await heartbeatPool.disposeSession(agentId);
+    }
+  }
+
   /**
    * Run a turn nobody is waiting for (diary).
    *
@@ -2038,6 +2136,14 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     config.host === '0.0.0.0' || config.host === '::' ? '127.0.0.1' : config.host;
   localBaseUrl = `http://${internalHost.includes(':') ? `[${internalHost}]` : internalHost}:${port}`;
 
+  const heartbeat = new HeartbeatScheduler({
+    store: store.store,
+    run: runHeartbeat,
+    ...(options.logger === undefined ? {} : { logger: options.logger }),
+  });
+  heartbeatScheduler = heartbeat;
+  heartbeat.start();
+
   return {
     server,
     port,
@@ -2048,12 +2154,15 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     providers,
     memory,
     diaryIdle,
+    heartbeat,
     runs,
     async close(): Promise<void> {
       diaryIdle.cancelAll();
+      heartbeatScheduler?.close();
       runs.cancelAll('shutdown');
       backgroundTasks.disposeAll();
       await diaryPool.close();
+      await heartbeatPool.close();
       await pool.close();
       await new Promise<void>((resolve) => {
         server.closeAllConnections();
