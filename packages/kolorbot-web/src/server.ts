@@ -17,7 +17,12 @@ import { SingleConversation } from './conversation-session.js';
 import { AgentPool } from './agent-pool.js';
 import { resolveWebConfig, type WebConfig, type WebConfigOverrides } from './config.js';
 import { IdleDiary } from './diary-idle.js';
-import { HeartbeatScheduler, createHeartbeatTools } from './heartbeat.js';
+import { HeartbeatScheduler, HEARTBEAT_INTERVAL_MS } from './heartbeat.js';
+import {
+  createHeartbeatTaskTools,
+  formatConversationDelta,
+  formatTopicTasks,
+} from './heartbeat-tasks.js';
 import { DoSkills } from './do-skills.js';
 import {
   HttpError,
@@ -117,6 +122,7 @@ const KOLOR_SYSTEM_PROMPT = [
   DEFAULT_SYSTEM_PROMPT,
   '',
   'The conversation is organized into topics. get-day-do, get-topic-do and get-topic-list are available for reading. write_topic is available; write_topic_note is only enabled during an explicit memory turn; in ordinary chat, do not write segment memory or topic main files.',
+  'Follow-up tasks live under topics. Use heartbeat_task_add / heartbeat_task_update when the user asks to track or finish a multi-step task; heartbeat_tasks reads every topic list in order. Do not turn one-off questions into tasks.',
   'Finish what you start: do not end a turn with a promise to do something later, and do not stop after a plan or a partial implementation. Keep calling tools and verifying until the task is actually done, then report briefly. Only stop early when you need information or permission from the user.',
 ].join('\n');
 
@@ -280,7 +286,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     },
   });
 
-  /** Assigned after the heartbeat pool is created; tools read it lazily. */
+  /** Persistent heartbeat scheduler, assigned before `heartbeat.start()`. */
   let heartbeatScheduler: HeartbeatScheduler | undefined;
 
   const pool = new AgentPool({
@@ -294,7 +300,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         writeEnabled: () => diaryWriteAllowed,
       }),
       ...doSkills.tools(),
-      ...(heartbeatScheduler === undefined ? [] : createHeartbeatTools(heartbeatScheduler)),
+      ...createHeartbeatTaskTools(store.store),
     ],
     kolorFrame: {
       root: config.frameRoot,
@@ -353,7 +359,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         writeEnabled: () => false,
       }),
       ...doSkills.tools(),
-      ...(heartbeatScheduler === undefined ? [] : createHeartbeatTools(heartbeatScheduler)),
+      ...createHeartbeatTaskTools(store.store),
     ],
     kolorFrame: {
       root: config.frameRoot,
@@ -743,7 +749,8 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       sendJson(response, 200, {
         nextAt: heartbeatScheduler?.nextAt() ?? null,
         lastAt: heartbeatScheduler?.lastAt() ?? null,
-        target: heartbeatScheduler?.target() ?? null,
+        checkedAt: heartbeatScheduler?.checkedAt() ?? null,
+        tasks: store.store.listTopicTasks(),
       });
       return;
     }
@@ -1856,34 +1863,37 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     return { started: true };
   }
 
-  /** Read HEARTBEAT.md; the file is outside the frame workspace on purpose. */
-  function readHeartbeatInstructions(): string {
-    const path = join(config.agentRoot, 'HEARTBEAT.md');
-    if (!existsSync(path)) return '';
-    try {
-      return readFileSync(path, 'utf8').slice(0, 32_000);
-    } catch (error) {
-      options.logger?.('could not read HEARTBEAT.md', error);
-      return '';
-    }
+  /** Start of the conversation window for the next heartbeat. */
+  function heartbeatSince(now: Date): Date {
+    const raw = heartbeatScheduler?.checkedAt() ?? heartbeatScheduler?.lastAt();
+    const parsed = raw === undefined ? NaN : Date.parse(raw);
+    return new Date(
+      Number.isFinite(parsed) ? parsed : now.getTime() - HEARTBEAT_INTERVAL_MS,
+    );
   }
 
-  function buildHeartbeatMessage(now: Date): string {
-    const instructions = readHeartbeatInstructions().trim();
-    const date = diaryDateKey(now);
+  function buildHeartbeatMessage(now: Date, since: Date): string {
+    const messages = store.store.messagesSince(since.toISOString());
+    const topics = store.store.listTopics();
+    const delta = formatConversationDelta(messages, topics);
+    const tasks = formatTopicTasks(store.store);
     return [
       `It is ${now.toLocaleString('sv-SE')}. This is an automatic heartbeat, not a user message.`,
+      `Conversation window: ${since.toLocaleString('sv-SE')} → ${now.toLocaleString('sv-SE')} (${messages.length} stored messages).`,
       '',
-      'HEARTBEAT.md instructions:',
-      instructions === '' ? '(HEARTBEAT.md is missing or empty.)' : instructions,
+      'New conversation since the previous heartbeat:',
+      delta,
+      '',
+      'Task lists for all topics, in follow-up order:',
+      tasks,
       '',
       'Do this now:',
-      '1. If HEARTBEAT.md contains a task or instruction, carry it out with the available tools.',
-      `2. Call get-day-do({ date: "${date}" }) to read every segment memory written today.`,
-      '3. Use get-topic-list and get-topic-do on relevant topics to see unfinished work, pending next steps, or things that should continue.',
-      '4. Continue anything that clearly needs continuation. Do not invent work when there is nothing to do.',
-      '5. If you want to move a future heartbeat, call heartbeat_time({ time: "HH:mm" }) for daily or heartbeat_time({ date: "YYYY-MM-DD", time: "HH:mm" }) for one day. Call heartbeat_break to cancel that target.',
-      'Reply with a short summary of what you did, or "No heartbeat action." when nothing was needed.',
+      '1. Review the new conversation. When a message needs later follow-up (waiting on someone, recurring check, unfinished or blocked work, a promise to revisit), call heartbeat_task_add with the topic slug shown in brackets. Do not add one-off Q&A, already finished work, or vague ideas.',
+      '2. Call heartbeat_tasks after adding tasks, then follow the refreshed active list from top to bottom.',
+      '3. Work on one task at a time and actually use tools to continue it. If a task needs context, call get-topic-do first. Do not skip an earlier pending task to work on a later one.',
+      '4. After verifying the result, call heartbeat_task_update to mark the task done. If it cannot proceed, mark it blocked with the concrete blocker and move to the next task. Never mark done without verification.',
+      '5. If there are no new follow-up tasks and no active tasks, reply "No heartbeat action." Do not invent work.',
+      'Reply with a short summary of what you added, did, or why you stopped.',
     ].join('\n');
   }
 
@@ -1895,14 +1905,17 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       return false;
     }
     if (runs.isRunning(store.id)) return false;
+    const startedAt = new Date();
+    const since = heartbeatSince(startedAt);
     const agentId = `heartbeat-${randomUUID()}`;
     try {
       await heartbeatPool.ensureSignature();
       const agent = await heartbeatPool.get(agentId, [], target);
-      for await (const _event of agent.stream(buildHeartbeatMessage(new Date()))) {
+      for await (const _event of agent.stream(buildHeartbeatMessage(startedAt, since))) {
         // The heartbeat runs in the background; only its file/workspace
-        // changes and the scheduling tools are kept.
+        // changes, task-list changes and tools are kept.
       }
+      heartbeatScheduler?.markChecked(startedAt);
       return true;
     } catch (error) {
       options.logger?.('heartbeat worker failed', error);

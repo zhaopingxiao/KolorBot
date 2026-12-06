@@ -7,9 +7,12 @@ import { resolveConversationDbPath, resolveKolorHome } from './paths.js';
 import type {
   ConversationStoreOptions,
   ConversationView,
+  ListTopicTasksOptions,
   Segment,
   StoredMessage,
   Topic,
+  TopicTask,
+  TopicTaskStatus,
 } from './types.js';
 
 interface TopicRow {
@@ -38,8 +41,29 @@ interface MessageRow {
   created_at: string;
 }
 
+interface TaskRow {
+  id: string;
+  topic_slug: string;
+  title: string;
+  detail: string;
+  status: string;
+  position: number;
+  source_message_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 const MAX_TOPIC_NAME = 80;
 const MAX_SLUG = 60;
+const MAX_TASK_TITLE = 200;
+const MAX_TASK_DETAIL = 4000;
+const TASK_STATUSES: readonly TopicTaskStatus[] = [
+  'pending',
+  'in_progress',
+  'done',
+  'blocked',
+  'cancelled',
+];
 
 /**
  * Single-conversation storage: topics, topic visits (segments) and messages.
@@ -49,7 +73,7 @@ const MAX_SLUG = 60;
  * conversation stays available for the UI.
  */
 /** Remove injected `<system-...>` envelopes, including nested last-message quotes. */
-function stripSystemBlocks(content: string): string {
+export function stripSystemBlocks(content: string): string {
   let text = content;
   for (;;) {
     const next = text.replace(
@@ -102,6 +126,19 @@ export class ConversationStore {
       );
       CREATE INDEX IF NOT EXISTS idx_messages_segment ON messages(segment_id);
       CREATE INDEX IF NOT EXISTS idx_segments_topic ON segments(topic_slug);
+      CREATE TABLE IF NOT EXISTS topic_tasks (
+        id TEXT PRIMARY KEY,
+        topic_slug TEXT NOT NULL,
+        title TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending',
+        position INTEGER NOT NULL,
+        source_message_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_topic_tasks_position ON topic_tasks(position);
+      CREATE INDEX IF NOT EXISTS idx_topic_tasks_topic ON topic_tasks(topic_slug, position);
       CREATE TABLE IF NOT EXISTS conversation_meta (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
@@ -274,6 +311,16 @@ export class ConversationStore {
     return rows.map(toMessage);
   }
 
+  /** Messages stored strictly after an ISO timestamp, oldest first. */
+  messagesSince(since: string): StoredMessage[] {
+    const sinceTime = Date.parse(since);
+    if (!Number.isFinite(sinceTime)) return [];
+    const rows = this.#db
+      .prepare('SELECT * FROM messages WHERE created_at > ? ORDER BY created_at ASC, rowid ASC')
+      .all(new Date(sinceTime).toISOString()) as unknown as MessageRow[];
+    return rows.map(toMessage);
+  }
+
   /** Completion timestamp of the last message stored in a segment. */
   lastMessageAt(segmentId: string): string | undefined {
     const row = this.#db
@@ -364,6 +411,85 @@ export class ConversationStore {
   /** Clear every message/segment, keeping topics and their markdown files. */
   clearMessages(): void {
     this.#db.exec('DELETE FROM messages; DELETE FROM segments;');
+  }
+
+  // ---------- topic tasks ----------
+
+  /** Follow-up tasks, in global append order. Completed tasks are hidden by default. */
+  listTopicTasks(options: ListTopicTasksOptions = {}): TopicTask[] {
+    const clauses: string[] = [];
+    const values: string[] = [];
+    if (options.topicSlug !== undefined) {
+      clauses.push('topic_slug = ?');
+      values.push(options.topicSlug);
+    }
+    if (options.includeDone !== true) clauses.push("status NOT IN ('done', 'cancelled')");
+    const where = clauses.length === 0 ? '' : ` WHERE ${clauses.join(' AND ')}`;
+    const rows = this.#db
+      .prepare(`SELECT * FROM topic_tasks${where} ORDER BY position ASC, rowid ASC`)
+      .all(...values) as unknown as TaskRow[];
+    return rows.map(toTask);
+  }
+
+  topicTask(id: string): TopicTask | undefined {
+    const row = this.#db.prepare('SELECT * FROM topic_tasks WHERE id = ?').get(id) as unknown as
+      | TaskRow
+      | undefined;
+    return row === undefined ? undefined : toTask(row);
+  }
+
+  addTopicTask(input: {
+    topicSlug: string;
+    title: string;
+    detail?: string;
+    sourceMessageId?: string;
+  }): TopicTask {
+    const topic = this.topic(input.topicSlug);
+    if (topic === undefined) throw new KolorStateError(`unknown topic "${input.topicSlug}"`);
+    const title = normalizeTaskTitle(input.title);
+    const detail = normalizeTaskDetail(input.detail);
+    const next = this.#db
+      .prepare('SELECT COALESCE(MAX(position), 0) + 1 AS next FROM topic_tasks')
+      .get() as unknown as { next?: number } | undefined;
+    const position = Number(next?.next ?? 1);
+    const now = new Date().toISOString();
+    const id = `task_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+    const sourceMessageId = input.sourceMessageId?.trim();
+    this.#db
+      .prepare(
+        `INSERT INTO topic_tasks
+          (id, topic_slug, title, detail, status, position, source_message_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        topic.slug,
+        title,
+        detail,
+        position,
+        sourceMessageId === undefined || sourceMessageId === '' ? null : sourceMessageId,
+        now,
+        now,
+      );
+    return this.topicTask(id) as TopicTask;
+  }
+
+  updateTopicTask(
+    id: string,
+    patch: { title?: string; detail?: string; status?: TopicTaskStatus },
+  ): TopicTask | undefined {
+    const current = this.topicTask(id);
+    if (current === undefined) return undefined;
+    const title = patch.title === undefined ? current.title : normalizeTaskTitle(patch.title);
+    const detail = patch.detail === undefined ? current.detail : normalizeTaskDetail(patch.detail);
+    const status = patch.status === undefined ? current.status : normalizeTaskStatus(patch.status);
+    if (title === current.title && detail === current.detail && status === current.status) {
+      return current;
+    }
+    this.#db
+      .prepare('UPDATE topic_tasks SET title = ?, detail = ?, status = ?, updated_at = ? WHERE id = ?')
+      .run(title, detail, status, new Date().toISOString(), id);
+    return this.topicTask(id);
   }
 
   meta(key: string): string | undefined {
@@ -478,6 +604,42 @@ function toMessage(row: MessageRow): StoredMessage {
     message: JSON.parse(row.data_json) as AgentMessage,
     createdAt: row.created_at,
   };
+}
+
+function toTask(row: TaskRow): TopicTask {
+  return {
+    id: row.id,
+    topicSlug: row.topic_slug,
+    title: row.title,
+    detail: row.detail,
+    status: normalizeTaskStatus(row.status),
+    position: Number(row.position),
+    ...(row.source_message_id === null ? {} : { sourceMessageId: row.source_message_id }),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function normalizeTaskTitle(value: string): string {
+  const title = value.trim();
+  if (title === '') throw new KolorStateError('task title must not be empty');
+  if (Array.from(title).length > MAX_TASK_TITLE) {
+    throw new KolorStateError(`task title must be at most ${MAX_TASK_TITLE} characters`);
+  }
+  return title;
+}
+
+function normalizeTaskDetail(value: string | undefined): string {
+  const detail = (value ?? '').trim();
+  if (Array.from(detail).length > MAX_TASK_DETAIL) {
+    throw new KolorStateError(`task detail must be at most ${MAX_TASK_DETAIL} characters`);
+  }
+  return detail;
+}
+
+function normalizeTaskStatus(value: string): TopicTaskStatus {
+  if ((TASK_STATUSES as readonly string[]).includes(value)) return value as TopicTaskStatus;
+  throw new KolorStateError(`task status must be one of ${TASK_STATUSES.join(', ')}`);
 }
 
 /** Resolve the default database path for callers that only have a home. */

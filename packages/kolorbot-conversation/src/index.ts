@@ -1,9 +1,12 @@
-export { ConversationStore, conversationDbPath } from './store.js';
+export { ConversationStore, conversationDbPath, stripSystemBlocks } from './store.js';
 export { resolveConversationDbPath, resolveKolorHome } from './paths.js';
 export type {
   ConversationStoreOptions,
   ConversationView,
+  ListTopicTasksOptions,
   Segment,
   StoredMessage,
   Topic,
+  TopicTask,
+  TopicTaskStatus,
 } from './types.js';

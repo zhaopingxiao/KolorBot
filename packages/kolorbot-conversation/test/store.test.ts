@@ -95,3 +95,77 @@ test('last-message texts drop injected system envelopes', () => {
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
+
+test('messagesSince returns only the incremental conversation window', () => {
+  const { store, dir } = tempStore();
+  try {
+    const topic = store.ensureTopic('Heartbeat', 'heartbeat');
+    const segment = store.startSegment(topic.slug);
+    store.appendMessages(segment.id, [
+      { role: 'user', content: '第一条' },
+      { role: 'assistant', content: '回复一', toolCalls: [] },
+    ]);
+    const cutoff = store.listMessages()[0]?.createdAt as string;
+    store.appendMessages(segment.id, [{ role: 'user', content: '第二条' }]);
+    const delta = store.messagesSince(cutoff);
+    assert.equal(delta.length, 2);
+    assert.equal(delta[0]?.message.content, '回复一');
+    assert.equal(delta[1]?.message.content, '第二条');
+    assert.equal(store.messagesSince('not-a-date').length, 0);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
+test('stores ordered follow-up tasks per topic and persists their status', () => {
+  const { store, dir } = tempStore();
+  const firstTopic = store.ensureTopic('Bilibili', 'bilibili-mcp');
+  const secondTopic = store.ensureTopic('Workspace', 'workspace-environment');
+  const first = store.addTopicTask({
+    topicSlug: firstTopic.slug,
+    title: '检查评论点赞',
+    detail: '过 30 分钟回读一次',
+    sourceMessageId: 'msg_1',
+  });
+  const second = store.addTopicTask({
+    topicSlug: secondTopic.slug,
+    title: '清理临时目录',
+  });
+  assert.deepEqual(
+    store.listTopicTasks().map((task) => task.id),
+    [first.id, second.id],
+  );
+  assert.equal(first.position, 1);
+  assert.equal(second.position, 2);
+  assert.equal(first.sourceMessageId, 'msg_1');
+  assert.equal(store.listTopicTasks({ topicSlug: firstTopic.slug }).length, 1);
+
+  const updated = store.updateTopicTask(first.id, {
+    status: 'done',
+    detail: '已回读，点赞 +3',
+  });
+  assert.equal(updated?.status, 'done');
+  assert.equal(updated?.detail, '已回读，点赞 +3');
+  assert.deepEqual(
+    store.listTopicTasks().map((task) => task.id),
+    [second.id],
+  );
+  assert.equal(store.listTopicTasks({ includeDone: true }).length, 2);
+  assert.throws(
+    () => store.addTopicTask({ topicSlug: 'missing', title: 'x' }),
+    /unknown topic/,
+  );
+  store.close();
+
+  const reopened = new ConversationStore({ path: join(dir, 'conversation.db') });
+  try {
+    const persisted = reopened.topicTask(first.id);
+    assert.equal(persisted?.status, 'done');
+    assert.equal(persisted?.topicSlug, 'bilibili-mcp');
+    assert.equal(reopened.listTopicTasks().length, 1);
+  } finally {
+    reopened.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});

@@ -1,4 +1,4 @@
-﻿# KolorBot
+# KolorBot
 
 <img src="packages/kolorbot-web/public/logo.png" width="76" alt="KolorBot logo" />
 
@@ -62,7 +62,7 @@ kolorbot/
 ```bash
 pnpm install
 pnpm build
-pnpm test      # 133 个测试
+pnpm test      # 137 个测试
 pnpm demo      # 完全离线：本地假模型 + 本地工具
 ```
 
@@ -492,25 +492,22 @@ agent 卡片的「⋯」→「设定」页面只显示 AI.md。新 segment 的�
 心跳是一个后台定时任务，不会占用主对话或把心跳过程写进对话：
 
 - 默认在上一次心跳或用户任务完成后 **50 分钟**运行；
-- 每次心跳先读取 `~/.kolorbot/agent/HEARTBEAT.md`，如果里面有任务就执行；
-- 然后用 `get-day-do` / `get-topic-do` / `get-topic-list` 查看今天做了什么、哪些事情需要继续；
-- 心跳使用独立 Agent 和独立上下文，结束后只保留文件/工作区改动；
-- AI 可以在心跳或普通聊天中调用：
+- 每次心跳读取上一次检查（`checkedAt`）到现在之间的所有新用户/助手消息，并按消息原属话题分组；
+- 需要持续跟进的事项由心跳 Agent 用 `heartbeat_task_add` 加到对应话题的任务列表；一次性问答和已完成事项不会变成任务；
+- 然后用 `heartbeat_tasks` 读取**所有话题**的任务列表，按 `position` 顺序逐条跟进；
+- `pending` / `in_progress` 是活动队列；`blocked` 会写清阻塞原因后跳过；`done` / `cancelled` 默认不再显示；
+- 任务保存在 `conversation.db` 的 `topic_tasks` 表，重启后继续；
+- 心跳使用独立 Agent 和独立上下文，结束后只保留文件/工作区改动和任务变化。
 
-```text
-heartbeat_time({ time: "09:30" })                  # 每天 09:30
-heartbeat_time({ date: "2026-12-08", time: "09:30" }) # 指定某天
-heartbeat_break()                                  # 取消指定时间
-```
-
-- 系统会在接下来的心跳中挑出**离 `heartbeat_time` 最近的一次**，把它移到目标时间；候选心跳距离目标在 **52 分钟及以内** 时才移动，普通周期不受影响；
-- 目标时间保存在 `conversation.db` 的 `conversation_meta` 中，重启后仍有效。
+不再读取 `~/.kolorbot/agent/HEARTBEAT.md`，也不再有指定时间工具：`heartbeat_time`、`heartbeat_break` 和“把最近一次心跳移到目标时间”的逻辑已移除。
 
 查看状态：
 
 ```text
 GET /api/heartbeat
 ```
+
+返回 `nextAt`、`lastAt`、`checkedAt` 和当前活动任务。
 
 也可以发送 `/update-daily-memory` 立即整理（UI 会调用 `/api/diary/organize`，同样使用独立整理 Agent，不占用主对话）。
 
@@ -524,12 +521,13 @@ GET /api/heartbeat
 
 ### 存储
 
-`~/.kolorbot/agent/conversation.db`（`KOLOR_CONVERSATION_DB` 可覆盖）里有三张表：
+`~/.kolorbot/agent/conversation.db`（`KOLOR_CONVERSATION_DB` 可覆盖）里有四张表：
 
 ```sql
 topics          (slug, name, created_at, updated_at)
 segments        (id, topic_slug, topics_json, started_at, ended_at, memory_signature, memory_file, diary_at)
 messages        (id, segment_id, topic_slug, role, data_json, created_at)
+topic_tasks     (id, topic_slug, title, detail, status, position, source_message_id, created_at, updated_at)
 ```
 
 整个应用只有一条对话；`segments` 是一次「话题访问」。切换话题（包括切回旧话题）会新建 segment，模型上下文只包含当前 segment 的消息。旧的多会话数据已归档到 `D:\deepseek_harness_workspace\backup\kolorbot-memory-2026-11-14`。
@@ -1062,13 +1060,13 @@ Content-Type: application/json
 pnpm test
 ```
 
-共 133 个测试：
+共 137 个测试：
 
 - `kolorbot-agent-loop`（61）：SSE 分片、流式工具调用拼装、并行/独占调度、取消、超时、上下文导入校验、真实 HTTP 假模型端到端；KolorFrame 的读写、目录、bash、后台任务、skills、`read_image`。
-- `kolorbot-conversation`（5）：话题复用、segment 切换、消息持久化、最后 10 条文本、未知话题拒绝、默认数据目录。
+- `kolorbot-conversation`（7）：话题复用、segment 切换、消息持久化、增量消息窗口、最后 10 条文本、话题任务顺序与状态持久化、未知话题拒绝、默认数据目录。
 - `kolorbot-skills`（9）：frontmatter 解析、列表、描述回退、签名变化、详情与文件列表、缺失目录。
 - `kolorbot-memory`（11）：`<system-memory>` / `<system-last-message>`、话题文件、日记片段查找（今天→最近→最早）、1 MiB 截断、`/self-md-*` 命令、话题日记触发文案。
-- `kolorbot-web`（47）：静态页/配置/单对话 API、话题判定与切换、跨天强制分段、话题记忆与上一话题最后 10 条注入、同一话题不重复注入、工具调用落库、`/api/memory`、独立整理 Agent（write_topic_note + segment 文件）、话题日历/当天片段 API、CLI 子命令、提供商存储与模型切换、外部消息回调、端口 3399 → 3420 → 随机回退、skill code 插件服务、自动整理、今日对话过滤、do 工具、心跳。
+- `kolorbot-web`（49）：静态页/配置/单对话 API、话题判定与切换、跨天强制分段、话题记忆与上一话题最后 10 条注入、同一话题不重复注入、工具调用落库、`/api/memory`、独立整理 Agent（write_topic_note + segment 文件）、话题日历/当天片段 API、CLI 子命令、提供商存储与模型切换、外部消息回调、端口 3399 → 3420 → 随机回退、skill code 插件服务、自动整理、今日对话过滤、do 工具、心跳增量与话题任务跟进。
 
 全部测试不需要网络和 API key。
 
