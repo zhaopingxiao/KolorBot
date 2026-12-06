@@ -76,7 +76,7 @@ export function formatConversationDelta(
         : content;
     const topicName = topicNames.get(stored.topicSlug) ?? stored.topicSlug;
     const block = [
-      `[${stored.createdAt}] [${topicName} / ${stored.topicSlug}] ${stored.role} (${stored.id})`,
+      `[${localTimestamp(stored.createdAt)}] [${topicName} / ${stored.topicSlug}] ${stored.role} (${stored.id})`,
       clipped,
     ].join('\n');
     if (total + block.length > MAX_DELTA_CHARS) {
@@ -91,6 +91,11 @@ export function formatConversationDelta(
     blocks.push(`…（另有 ${omitted} 条消息因长度限制未放入本轮心跳）`);
   }
   return blocks.join('\n\n');
+}
+
+function localTimestamp(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString('sv-SE');
 }
 
 function formatTask(task: TopicTask, topic: Topic | undefined, index?: number): string {
