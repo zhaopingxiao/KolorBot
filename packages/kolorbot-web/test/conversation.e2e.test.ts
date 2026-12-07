@@ -1252,3 +1252,30 @@ test('serves task topics, task detail, and manual task deletion', async (t) => {
   const missing = await fetch(`${app.url}/api/tasks/${scheduled.id}`, { method: 'DELETE' });
   assert.equal(missing.status, 404);
 });
+
+test('serves local device info and the local agent', async (t) => {
+  const { app, frameRoot } = await tempApp(t, 'http://127.0.0.1:1/v1');
+  const response = await fetch(`${app.url}/api/local`);
+  assert.equal(response.status, 200);
+  const data = (await response.json()) as {
+    device: {
+      hostname: string;
+      platform: string;
+      cpu: string;
+      cores: number;
+      appVersion: string;
+      providerFile: string;
+    };
+    agents: Array<{ id: string; name: string; status: string }>;
+  };
+  assert.equal(typeof data.device.hostname, 'string');
+  assert.equal(data.device.hostname.length > 0, true);
+  assert.equal(data.device.cores > 0, true);
+  assert.equal(typeof data.device.cpu, 'string');
+  assert.equal(data.device.appVersion, '0.4.0');
+  assert.equal(data.device.providerFile, join(frameRoot, 'providers.json'));
+  assert.equal(app.providers.path, join(frameRoot, 'providers.json'));
+  assert.equal(data.agents.length, 1);
+  assert.equal(data.agents[0]?.id, 'local');
+  assert.equal(data.agents[0]?.status, 'online');
+});

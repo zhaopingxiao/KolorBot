@@ -86,7 +86,7 @@ export interface DefaultModelConfig {
 }
 
 export interface ProviderStoreOptions {
-  /** Defaults to `~/.kolorbot/providers.json`. */
+  /** Defaults to `~/.kolorbot/agent/providers.json`. */
   path?: string;
   /** Kolor home used when `path` is omitted. */
   home?: string;
@@ -126,7 +126,7 @@ const DEFAULT_MODELS_TIMEOUT_MS = 15_000;
 const EMPTY_FILE: ProviderFile = { version: FILE_VERSION, active: null, providers: [] };
 
 /**
- * Providers and their models, persisted as `~/.kolorbot/providers.json`.
+ * Providers and their models, persisted as `~/.kolorbot/agent/providers.json`.
  *
  * This is the only file that stores API keys, because a provider added in the
  * web UI has to survive a restart. The file is written atomically with owner
@@ -136,7 +136,7 @@ export class ProviderStore {
   readonly path: string;
 
   constructor(options: ProviderStoreOptions = {}) {
-    this.path = options.path ?? join(options.home ?? resolveKolorHome(), 'providers.json');
+    this.path = options.path ?? join(options.home ?? resolveKolorHome(), 'agent', 'providers.json');
   }
 
   /** Providers with their keys masked, in insertion order. */

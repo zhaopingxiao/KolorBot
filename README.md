@@ -45,7 +45,7 @@ kolorbot/
 │   ├── kolorbot-memory/         # AI.md + 时间戳话题记忆 + 注入块
 │   └── kolorbot-web/            # Web 服务 + public/ 静态页面 + 话题判定
 │       ├── src/topic-classifier.ts  # 每条消息的话题判定
-│       ├── src/providers.ts     # 提供商存储（~/.kolorbot/providers.json）+ 模型发现
+│       ├── src/providers.ts     # 提供商存储（~/.kolorbot/agent/providers.json）+ 模型发现
 │       ├── src/runs.ts          # RunBroker：turn 生命周期 + 事件回放
 │       └── public/              # index.html / app.js / styles.css
 ├── restart.cmd                  # 启停脚本入口（scripts/restart.ps1）
@@ -62,7 +62,7 @@ kolorbot/
 ```bash
 pnpm install
 pnpm build
-pnpm test      # 144 个测试
+pnpm test      # 145 个测试
 pnpm demo      # 完全离线：本地假模型 + 本地工具
 ```
 
@@ -118,7 +118,7 @@ npm run web -- --host 0.0.0.0
 
 ![工具调用](docs/tool-call.png)
 
-移动端顶部左侧的三条杠打开侧栏菜单（品牌 + 对话/模型/任务/历史/技能，带两条分组分割线）。
+移动端顶部左侧的三条杠打开侧栏菜单（品牌 + 对话、本机；分割线下方是模型、Agent、任务、历史、技能）。
 
 ![移动端](docs/mobile.png)
 
@@ -127,9 +127,10 @@ npm run web -- --host 0.0.0.0
 - **空输出续写**：AI 自然结束（非手动停止），且最后一条 assistant 内容为空，或停在 tool 结果后没有最终 assistant 时，自动以用户身份发送 `Next.`，显示在对话里；自动 `Next.` 本身不会再次触发，避免循环。
 - **后台 Bash**：`bash` 支持 `wait: true`，命令后台运行并按首个参数生成任务名（冲突时 `_2`、`_3`）；完成后若 AI 已空闲，会自动发送 `<任务名> has done.`；最多同时运行 8 个，重启不保留。
 - **历史页**：侧栏「历史」进入；直接显示所有月份日历（所有话题合并），紫色日期可点开当天**全部话题**的聊天记录和当天记忆。
+- **本机页**：侧栏「本机」查看主机名、系统、CPU/内存、运行时间、版本、数据目录和模型配置路径；下方「连接的 Agent」只列出本机 Agent。
 - **话题分段**：每条用户消息先判定话题；切换时插入话题分割线并换新上下文。详见 [单对话、话题与记忆](#单对话话题与记忆)。
 - 模型：侧栏「模型」管理提供商（大语言模型 / 语音 / 图片 / 视频；厂商集成、OpenAI v1、代码接入），输入框上方的下拉框随时切换当前聊天模型。
-- 设定：侧栏底部 agent 卡片的「⋯」→「设定」管理 AI.md，可用 `/self-md-update` / `/self-md-tell …` 创建或更新；页面不再显示日记项。
+- 设定：侧栏模型下方的 agent 卡片「⋯」→「设定」管理 AI.md，可用 `/self-md-update` / `/self-md-tell …` 创建或更新；页面不再显示日记项。
 - 输入框输入 `/` 会弹出指令补全（`/self-md-update`、`/self-md-tell`、`/update-daily-memory`），点击自动填充。
 - 技能：侧栏「技能」只展示 Agent 专属技能（`~/.kolorbot/agent/skills`）。每个话题的第一条消息会带 `<system-skills>`，AI 用 `skills(id)` 工具读详情。
 - 技能里的 Do：带 `do.mjs` 的技能在列表里显示 **Do** 标识，AI 会得到 `<skill_id>_do` 工具；点开技能详情查看 SKILL.md。
@@ -144,7 +145,7 @@ npm run web -- --host 0.0.0.0
 | `KOLOR_API_URL` | 空 | 显式环境变量回退的 endpoint；不设就没有任何默认模型 |
 | `KOLOR_API_MODEL` | 空 | 显式环境变量回退的模型名；不设就没有任何默认模型 |
 | `KOLOR_WEB_HOST` / `KOLOR_WEB_PORT` | `127.0.0.1` / `3399` | 监听地址与端口；显式设置端口时不回退 |
-| `KOLOR_HOME` | `~/.kolorbot` | 数据目录（`providers.json`、`memory.json`、`agent/`；对话库和技能在 `agent/` 内） |
+| `KOLOR_HOME` | `~/.kolorbot` | 数据目录（`memory.json`、`agent/`；模型配置、对话库和技能在 `agent/` 内） |
 | `KOLOR_CONVERSATION_DB` | `<home>/agent/conversation.db` | 单对话 / 话题数据库 |
 | `KOLOR_FRAME_ROOT` | `<home>/agent/workspace` | 内置文件/bash 工具的工作区根 |
 | `KOLOR_USER_SKILLS_DIR` | `<home>/agent/skills` | Agent Skill（默认 `~/.kolorbot/agent/skills`） |
@@ -390,7 +391,7 @@ async function generate(input, context) {
 - 删除当前提供商、或在下拉框里选「环境变量」时，回退到显式配置的 `KOLOR_API_URL` + `KOLOR_API_MODEL` + key。**没有内置默认**。
 - 模型选择是全局的：切换后所有会话的下一轮都用新模型，进行中的轮次不受影响。
 
-存储位置是 `~/.kolorbot/providers.json`：
+存储位置是 `~/.kolorbot/agent/providers.json`：
 
 ```json
 {
@@ -991,6 +992,7 @@ const removeField = kb.setGlobal('myField', 123);
 | PUT | `/api/model` | 切换当前模型（`providerId` 传空串表示回到环境变量回退） |
 | GET/PUT | `/api/memory` | 记忆：AI.md 内容/大小/名字/头像路径 + 旧日记兼容数据 + 日记开关 |
 | GET | `/api/agent` | Agent 名字、头像路径和 `avatarUrl` |
+| GET | `/api/local` | 本机设备信息 + 唯一的本机 Agent |
 | GET | `/api/agent/avatar` | 读取 AI.md 指向的本地头像文件 |
 | GET | `/api/skills` | 技能列表 + 签名 + `roots` / `categories` + `hasDo` / `doCommands` |
 | GET | `/api/skill-code` | 带 `code/index.js` 的浏览器插件技能列表 |
@@ -1068,13 +1070,13 @@ Content-Type: application/json
 pnpm test
 ```
 
-共 144 个测试：
+共 145 个测试：
 
 - `kolorbot-agent-loop`（61）：SSE 分片、流式工具调用拼装、并行/独占调度、取消、超时、上下文导入校验、真实 HTTP 假模型端到端；KolorFrame 的读写、目录、bash、后台任务、skills、`read_image`。
 - `kolorbot-conversation`（8）：话题复用、segment 切换、消息持久化、增量消息窗口、最后 10 条文本、话题任务顺序与定时任务、状态持久化、未知话题拒绝、默认数据目录。
 - `kolorbot-skills`（9）：frontmatter 解析、列表、描述回退、签名变化、详情与文件列表、缺失目录。
 - `kolorbot-memory`（11）：`<system-memory>` / `<system-last-message>`、话题文件、日记片段查找（今天→最近→最早）、1 MiB 截断、`/self-md-*` 命令、话题日记触发文案。
-- `kolorbot-web`（55）：静态页/配置/单对话 API、话题判定与切换、跨天强制分段、话题记忆与上一话题最后 10 条注入、同一话题不重复注入、工具调用落库、`/api/memory`、独立整理 Agent（write_topic_note + segment 文件）、话题日历/当天片段 API、CLI 子命令、提供商存储与模型切换、外部消息回调、端口 3399 → 3420 → 随机回退、skill code 插件服务、自动整理、今日对话过滤、do 工具、心跳增量、话题任务、定时任务与任务页 API。
+- `kolorbot-web`（56）：静态页/配置/单对话 API、话题判定与切换、跨天强制分段、话题记忆与上一话题最后 10 条注入、同一话题不重复注入、工具调用落库、`/api/memory`、独立整理 Agent（write_topic_note + segment 文件）、话题日历/当天片段 API、CLI 子命令、提供商存储与模型切换、外部消息回调、端口 3399 → 3420 → 随机回退、skill code 插件服务、自动整理、今日对话过滤、do 工具、心跳增量、话题任务、定时任务与任务页 API、本机设备/Agent API。
 
 全部测试不需要网络和 API key。
 

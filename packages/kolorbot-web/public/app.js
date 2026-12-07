@@ -398,6 +398,7 @@ function newChat() {
 
 const PAGES = {
   chat: { title: '对话', subtitle: '' },
+  local: { title: '本机', subtitle: '设备信息 / 连接的 Agent' },
   topics: { title: '历史', subtitle: '历史 / 全部日历' },
   skills: { title: '技能', subtitle: 'Agent 专属技能 / agent/skills' },
   tasks: { title: '任务', subtitle: '话题任务 / 定时任务' },
@@ -408,7 +409,7 @@ const PAGES = {
 function pageFromHash() {
   if (location.hash.startsWith('#/topics')) return 'topics';
   if (location.hash.startsWith('#/tasks')) return 'tasks';
-  const match = /^#\/(chat|skills|models|memory)$/.exec(location.hash);
+  const match = /^#\/(chat|local|skills|models|memory)$/.exec(location.hash);
   return match === null ? 'chat' : match[1];
 }
 
@@ -443,6 +444,10 @@ function showPage(name, syncHash = true) {
   }
   if (name === 'skills') {
     if (changed) void loadSkills();
+    return;
+  }
+  if (name === 'local') {
+    if (changed) void loadLocal();
     return;
   }
   if (!changed) return;
@@ -1776,6 +1781,84 @@ async function addTask() {
   }
 }
 
+/* ---------------- local ---------------- */
+
+function formatUptime(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '';
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const bits = [];
+  if (days > 0) bits.push(`${days} 天`);
+  if (hours > 0) bits.push(`${hours} 小时`);
+  if (minutes > 0 || bits.length === 0) bits.push(`${minutes} 分钟`);
+  return bits.join(' ');
+}
+
+async function loadLocal() {
+  let data;
+  try {
+    data = await api('/api/local');
+  } catch (error) {
+    toast(error.message, 'error');
+    return;
+  }
+  const device = data?.device ?? {};
+  const grid = $('#local-device');
+  grid.innerHTML = '';
+  const rows = [
+    ['主机名', device.hostname || '—'],
+    ['系统', device.platform || '—'],
+    ['架构', device.arch || '—'],
+    ['CPU', device.cpu || '—'],
+    ['CPU 核心', device.cores == null ? '—' : String(device.cores)],
+    [
+      '内存',
+      device.memoryTotal == null
+        ? '—'
+        : `${formatBytes(device.memoryTotal - (device.memoryFree ?? 0))} / ${formatBytes(device.memoryTotal)}`,
+    ],
+    ['系统运行时间', formatUptime(device.uptimeSeconds) || '—'],
+    ['KolorBot 运行时间', formatUptime(device.appUptimeSeconds) || '—'],
+    ['版本', `KolorBot ${device.appVersion ?? '—'} · Node ${device.nodeVersion ?? '—'}`],
+    ['数据目录', device.dataDir || '—'],
+    ['模型配置', device.providerFile || '—'],
+  ];
+  for (const [label, value] of rows) {
+    const item = el('div', 'device-item');
+    item.appendChild(el('div', 'device-label', label));
+    const text = el('div', 'device-value', value);
+    text.title = value;
+    item.appendChild(text);
+    grid.appendChild(item);
+  }
+
+  const list = $('#local-agents');
+  list.innerHTML = '';
+  for (const agent of data?.agents ?? []) {
+    const item = el('div', 'list-item local-agent');
+    const avatar = el('div', 'local-agent-avatar');
+    if (agent.avatarUrl) {
+      const img = document.createElement('img');
+      img.src = agent.avatarUrl;
+      img.alt = '';
+      avatar.appendChild(img);
+    } else {
+      avatar.textContent = String(agent.name ?? 'A').slice(0, 1);
+    }
+    item.appendChild(avatar);
+    const grow = el('div', 'grow');
+    grow.appendChild(el('div', 'list-name', agent.name ?? agent.id));
+    grow.appendChild(el('div', 'list-sub', agent.detail ?? '本机 Agent'));
+    item.appendChild(grow);
+    item.appendChild(el('span', 'local-agent-status', '在线'));
+    list.appendChild(item);
+  }
+  if (list.children.length === 0) {
+    list.appendChild(el('p', 'topic-empty', '没有连接的 Agent。'));
+  }
+}
+
 /* ---------------- skills ---------------- */
 
 function openSkills() {
@@ -2454,6 +2537,10 @@ function wire() {
       const page = item.dataset.page;
       if (page === 'skills' && state.page === 'skills') {
         void loadSkills();
+        return;
+      }
+      if (page === 'local' && state.page === 'local') {
+        void loadLocal();
         return;
       }
       showPage(page);

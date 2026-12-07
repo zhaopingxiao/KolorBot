@@ -21,6 +21,10 @@
             <img class="nav-icon" src="/icons/chat.svg" alt="" width="18" height="18" />
             <span>对话</span>
           </button>
+          <button class="nav-item" data-page="local">
+            <img class="nav-icon" src="/icons/computer.svg" alt="" width="18" height="18" />
+            <span>本机</span>
+          </button>
 
           <div class="nav-divider" role="separator"></div>
 
@@ -29,7 +33,23 @@
             <span>模型</span>
           </button>
 
-          <div class="nav-divider" role="separator"></div>
+          <div class="agent-card">
+            <div class="agent-avatar" aria-hidden="true">
+              <span id="agent-avatar-fallback">K</span>
+              <img id="agent-avatar-image" class="hidden" alt="" />
+            </div>
+            <div class="agent-name" id="agent-name">KolorBot</div>
+            <button
+              id="agent-menu-button"
+              class="agent-menu-button"
+              aria-label="打开智能体菜单"
+              aria-haspopup="menu"
+              aria-expanded="false"
+            >⋯</button>
+            <div id="agent-menu" class="agent-menu hidden" role="menu">
+              <button type="button" data-agent-page="memory" role="menuitem">设定</button>
+            </div>
+          </div>
 
           <button class="nav-item" data-page="tasks">
             <img class="nav-icon" src="/icons/task.svg" alt="" width="18" height="18" />
@@ -44,24 +64,6 @@
             <span>技能</span>
           </button>
         </nav>
-
-        <div class="agent-card">
-          <div class="agent-avatar" aria-hidden="true">
-            <span id="agent-avatar-fallback">K</span>
-            <img id="agent-avatar-image" class="hidden" alt="" />
-          </div>
-          <div class="agent-name" id="agent-name">KolorBot</div>
-          <button
-            id="agent-menu-button"
-            class="agent-menu-button"
-            aria-label="打开智能体菜单"
-            aria-haspopup="menu"
-            aria-expanded="false"
-          >⋯</button>
-          <div id="agent-menu" class="agent-menu hidden" role="menu">
-            <button type="button" data-agent-page="memory" role="menuitem">设定</button>
-          </div>
-        </div>
       </aside>
 
       <main class="main">
@@ -91,6 +93,15 @@
               </div>
             </div>
           </footer>
+        </section>
+
+        <section id="page-local" class="page hidden">
+          <div class="page-inner">
+            <p class="page-lead">这台机器的运行状态，以及当前连接的 Agent。</p>
+            <div id="local-device" class="device-grid"></div>
+            <h2 class="local-section-title">连接的 Agent</h2>
+            <div id="local-agents" class="list"></div>
+          </div>
         </section>
 
         <section id="page-topics" class="page hidden">

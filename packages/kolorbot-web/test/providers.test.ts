@@ -358,7 +358,7 @@ test('adds a provider through the API, masks the key and selects its first model
   assert.equal(provider.modelsCalls[0]?.authorization, 'Bearer sk-secret-1234');
 
   // The key is on disk (that is how a provider survives a restart).
-  const onDisk = readFileSync(join(app.config.home, 'providers.json'), 'utf8');
+  const onDisk = readFileSync(join(app.config.agentRoot, 'providers.json'), 'utf8');
   assert.match(onDisk, /sk-secret-1234/);
 
   const switched = await call(app, '/api/model', {

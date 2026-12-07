@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import * as os from 'node:os';
 import { join, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -163,6 +164,7 @@ const STATIC_FILES = new Map<string, string>([
   ['/logo.png', 'logo.png'],
   ['/favicon.svg', 'favicon.svg'],
   ['/icons/chat.svg', 'icons/chat.svg'],
+  ['/icons/computer.svg', 'icons/computer.svg'],
   ['/icons/topics.svg', 'icons/topics.svg'],
   ['/icons/history.svg', 'icons/history.svg'],
   ['/icons/skills.svg', 'icons/skills.svg'],
@@ -179,6 +181,7 @@ const CONTENT_TYPES: Record<string, string> = {
   'logo.png': 'image/png',
   'favicon.svg': 'image/svg+xml',
   'icons/chat.svg': 'image/svg+xml',
+  'icons/computer.svg': 'image/svg+xml',
   'icons/topics.svg': 'image/svg+xml',
   'icons/history.svg': 'image/svg+xml',
   'icons/skills.svg': 'image/svg+xml',
@@ -228,7 +231,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
   mkdirSync(config.frameRoot, { recursive: true });
 
   const store = options.store ?? new SingleConversation(new ConversationStore({ path: config.conversationDbPath }));
-  const providers = new ProviderStore({ path: join(config.home, 'providers.json') });
+  const providers = new ProviderStore({ path: join(config.agentRoot, 'providers.json') });
   const defaults = (): DefaultModelConfig => ({
     apiUrl: config.apiUrl,
     apiModelName: config.apiModelName,
@@ -852,6 +855,42 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         name: self.name.trim() || 'KolorBot',
         headImage: self.headImage,
         avatarUrl: remote !== '' ? remote : file === undefined ? '' : '/api/agent/avatar',
+      });
+      return;
+    }
+
+    if (pathname === '/api/local' && method === 'GET') {
+      const self = memory.self();
+      const raw = self.headImage.trim();
+      const remote = /^https?:\/\//i.test(raw) ? raw : '';
+      const avatarFile = raw === '' ? undefined : resolveAvatarFile(config.frameRoot, raw);
+      const cpuList = os.cpus();
+      sendJson(response, 200, {
+        device: {
+          hostname: os.hostname(),
+          platform: os.version() || `${os.type()} ${os.release()}`,
+          arch: os.arch(),
+          cpu: cpuList[0]?.model ?? '',
+          cores: cpuList.length,
+          memoryTotal: os.totalmem(),
+          memoryFree: os.freemem(),
+          uptimeSeconds: Math.round(os.uptime()),
+          appUptimeSeconds: Math.round(process.uptime()),
+          appVersion: VERSION,
+          nodeVersion: process.version,
+          pid: process.pid,
+          dataDir: config.agentRoot,
+          providerFile: providers.path,
+        },
+        agents: [
+          {
+            id: 'local',
+            name: self.name.trim() || 'KolorBot',
+            avatarUrl: remote !== '' ? remote : avatarFile === undefined ? '' : '/api/agent/avatar',
+            status: 'online',
+            detail: '本机 Agent',
+          },
+        ],
       });
       return;
     }
