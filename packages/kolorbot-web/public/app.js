@@ -20,10 +20,8 @@ const state = {
   queued: null,
   /** Optimistic user bubble shown while the topic is being classified. */
   pending: null,
-  /** Current page: chat | topics | skills | models | memory. */
+  /** Current page: chat | topics | skills | tasks | models | memory. */
   page: 'chat',
-  /** Skills page variant: main (Kolorbot + universal) or agent. */
-  skillsArea: 'main',
   topicSlug: null,
   topicDate: null,
 };
@@ -401,8 +399,7 @@ function newChat() {
 const PAGES = {
   chat: { title: '对话', subtitle: '' },
   topics: { title: '历史', subtitle: '历史 / 全部日历' },
-  skills: { title: '技能', subtitle: 'Kolorbot Skill / 通用 Agent Skills' },
-  'agent-skills': { title: 'Agent 技能', subtitle: 'Agent 专属技能 / agent/skills' },
+  skills: { title: '技能', subtitle: 'Agent 专属技能 / agent/skills' },
   tasks: { title: '任务', subtitle: '话题任务 / 定时任务' },
   models: { title: '模型', subtitle: '厂商集成 / OpenAI v1 / 代码接入' },
   memory: { title: '设定', subtitle: 'AI 人设 / AI.md' },
@@ -411,17 +408,16 @@ const PAGES = {
 function pageFromHash() {
   if (location.hash.startsWith('#/topics')) return 'topics';
   if (location.hash.startsWith('#/tasks')) return 'tasks';
-  const match = /^#\/(chat|skills|agent-skills|models|memory)$/.exec(location.hash);
+  const match = /^#\/(chat|skills|models|memory)$/.exec(location.hash);
   return match === null ? 'chat' : match[1];
 }
 
 function showPage(name, syncHash = true) {
   if (!(name in PAGES)) name = 'chat';
   const changed = state.page !== name;
-  const pageId = name === 'agent-skills' ? 'skills' : name;
   state.page = name;
   for (const page of document.querySelectorAll('.page')) {
-    page.classList.toggle('hidden', page.id !== `page-${pageId}`);
+    page.classList.toggle('hidden', page.id !== `page-${name}`);
   }
   for (const item of document.querySelectorAll('.sidebar-nav [data-page]')) {
     item.classList.toggle('active', item.dataset.page === name);
@@ -445,8 +441,7 @@ function showPage(name, syncHash = true) {
     void routeTasks();
     return;
   }
-  if (name === 'skills' || name === 'agent-skills') {
-    state.skillsArea = name === 'agent-skills' ? 'agent' : 'main';
+  if (name === 'skills') {
     if (changed) void loadSkills();
     return;
   }
@@ -460,9 +455,8 @@ function renderHeader() {
   const session = state.session;
   const topic = state.currentTopic;
   const page = PAGES[state.page] ?? PAGES.chat;
-  const isAgentSkills = state.page === 'agent-skills';
   $('#session-title').textContent =
-    state.page === 'chat' ? (topic?.name ?? '对话') : isAgentSkills ? 'Agent 技能' : page.title;
+    state.page === 'chat' ? (topic?.name ?? '对话') : page.title;
   $('#session-meta').textContent =
     state.page === 'chat'
       ? session
@@ -470,9 +464,7 @@ function renderHeader() {
           ? timeAgo(session.updatedAt)
           : ''
         : ''
-      : isAgentSkills
-        ? 'Agent 专属技能 / agent/skills'
-        : page.subtitle;
+      : page.subtitle;
 }
 
 /* ---------------- topics ---------------- */
@@ -1801,10 +1793,11 @@ async function loadSkills() {
   const skills = data?.skills ?? [];
   const categories = Array.isArray(data?.categories) ? data.categories : [];
   if (categories.length > 0) {
-    const area = state.skillsArea === 'agent' ? 'agent' : 'main';
-    const visible = categories.filter((category) =>
-      area === 'agent' ? category.id === 'agent' : category.id !== 'agent',
-    );
+    const visible = categories.filter((category) => category.id === 'agent');
+    if (visible.length === 0) {
+      list.appendChild(el('p', 'topic-empty', 'Agent 技能目录还没有配置。'));
+      return;
+    }
     for (const category of visible) {
       const categorySkills = skills.filter((skill) => category.sources.includes(skill.source));
       const head = el('div', 'skill-group-head');
@@ -1823,23 +1816,24 @@ async function loadSkills() {
     return;
   }
 
-  const groups = Array.isArray(data?.roots) ? data.roots : [];
+  const groups = Array.isArray(data?.roots)
+    ? data.roots.filter((group) => group.source === 'user')
+    : [];
   if (groups.length === 0) {
-    // Older server: flat list.
-    for (const skill of skills) list.appendChild(skillListItem(skill));
-  } else {
-    for (const group of groups) {
-      const groupSkills = skills.filter((skill) => skill.source === group.source);
-      const head = el('div', 'skill-group-head');
-      head.title = group.path ?? '';
-      head.appendChild(el('span', 'skill-group-title', group.label ?? group.source));
-      head.appendChild(el('span', 'skill-group-count', String(groupSkills.length)));
-      list.appendChild(head);
-      if (groupSkills.length === 0) {
-        list.appendChild(el('div', 'skill-group-empty', `（空）把技能放进 ${group.path ?? '这个目录'}`));
-      }
-      for (const skill of groupSkills) list.appendChild(skillListItem(skill));
+    list.appendChild(el('p', 'topic-empty', 'Agent 技能目录还没有配置。'));
+    return;
+  }
+  for (const group of groups) {
+    const groupSkills = skills.filter((skill) => skill.source === group.source);
+    const head = el('div', 'skill-group-head');
+    head.title = group.path ?? '';
+    head.appendChild(el('span', 'skill-group-title', group.label ?? group.source));
+    head.appendChild(el('span', 'skill-group-count', String(groupSkills.length)));
+    list.appendChild(head);
+    if (groupSkills.length === 0) {
+      list.appendChild(el('div', 'skill-group-empty', `（空）把技能放进 ${group.path ?? '这个目录'}`));
     }
+    for (const skill of groupSkills) list.appendChild(skillListItem(skill));
   }
 }
 
@@ -2458,15 +2452,8 @@ function wire() {
   for (const item of document.querySelectorAll('.sidebar-nav [data-page]')) {
     item.addEventListener('click', () => {
       const page = item.dataset.page;
-      if (page === 'skills' || page === 'agent-skills') {
-        const area = page === 'agent-skills' ? 'agent' : 'main';
-        if (state.page === page) {
-          state.skillsArea = area;
-          renderHeader();
-          void loadSkills();
-        } else {
-          showPage(page);
-        }
+      if (page === 'skills' && state.page === 'skills') {
+        void loadSkills();
         return;
       }
       showPage(page);

@@ -229,8 +229,8 @@ test('splits the same topic into two segments at a local day boundary', async (t
 test('serves skill code plugins and their supporting files', async (t) => {
   const model = await startModel();
   t.after(() => model.close());
-  const { app, home } = await tempApp(t, model.url);
-  const skillDir = join(home, 'skills', 'history-demo');
+  const { app, frameRoot } = await tempApp(t, model.url);
+  const skillDir = join(frameRoot, 'skills', 'history-demo');
   mkdirSync(join(skillDir, 'code'), { recursive: true });
   writeFileSync(
     join(skillDir, 'SKILL.md'),
@@ -250,7 +250,7 @@ test('serves skill code plugins and their supporting files', async (t) => {
   };
   assert.deepEqual(
     catalog.categories.map((category) => category.label),
-    ['Kolorbot Skill', '通用 Agent Skills', 'Agent Skill'],
+    ['Agent Skill'],
   );
   assert.equal(catalog.skills.find((skill) => skill.id === 'history-demo')?.hasCode, true);
 

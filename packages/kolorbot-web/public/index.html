@@ -24,10 +24,6 @@
 
           <div class="nav-divider" role="separator"></div>
 
-          <button class="nav-item" data-page="skills">
-            <img class="nav-icon" src="/icons/skills.svg" alt="" width="18" height="18" />
-            <span>技能</span>
-          </button>
           <button class="nav-item" data-page="models">
             <img class="nav-icon" src="/icons/models.svg" alt="" width="18" height="18" />
             <span>模型</span>
@@ -43,9 +39,9 @@
             <img class="nav-icon" src="/icons/history.svg" alt="" width="18" height="18" />
             <span>历史</span>
           </button>
-          <button class="nav-item" data-page="agent-skills">
+          <button class="nav-item" data-page="skills">
             <img class="nav-icon" src="/icons/skills.svg" alt="" width="18" height="18" />
-            <span>Agent 技能</span>
+            <span>技能</span>
           </button>
         </nav>
 
@@ -119,7 +115,7 @@
         </section>
         <section id="page-skills" class="page hidden">
           <div class="page-inner">
-            <p class="page-lead">Kolorbot Skill 和通用 Agent Skills。Agent 专属技能在左侧「Agent 技能」。</p>
+            <p class="page-lead">Agent 专属技能，放在 <code>~/.kolorbot/agent/skills</code>。</p>
             <div id="skills-list" class="list"></div>
             <pre id="skill-detail" class="skill-detail hidden"></pre>
           </div>

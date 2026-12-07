@@ -155,20 +155,18 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 
 ### 3.5 技能与 Do（`kolorbot-skills`）
 
-三组技能：
+只保留 Agent Skill：
 
 | 组 | 目录 | 说明 |
 | --- | --- | --- |
-| Kolorbot Skill | `<home>/skills`（`KOLOR_KOLORBOT_SKILLS_DIR`）+ `<repo>/inner/skills` | 侧栏技能页上半部分；内置技能归到这里 |
-| 通用 Agent Skills | `~/.agents/skills`（`KOLOR_SKILLS_DIR`） | 侧栏技能页下半部分 |
-| Agent Skill | `<home>/agent/skills`（`KOLOR_USER_SKILLS_DIR`） | 侧栏「Agent 技能」 |
+| Agent Skill | `<home>/agent/skills`（`KOLOR_USER_SKILLS_DIR`） | 侧栏「技能」唯一展示区 |
 
-- 按 `<目录>/<id>/SKILL.md` 读取；同名技能按 **Agent Skill → Kolorbot Skill → 内置 → 通用 Agent Skills** 取第一个。
-- Web 技能页（侧栏「技能」）显示 Kolorbot Skill、通用 Agent Skills；Agent 专属技能从侧栏「Agent 技能」进入。
-- 技能目录的 `do.mjs` 导出 `activate(api)`；`api.command(name, handler)` 注册命令，AI 得到 `<skill_id>_do({ command, args })`。
+- `SkillsRegistry` 只注册 `user` 根；`KolorFrame` 的 `skillsRoot` 也指向 `<home>/agent/skills`，不再读取 `<home>/skills`、`<repo>/inner/skills`、`~/.agents/skills`。
+- Web 技能页（侧栏「技能」）只显示 Agent Skill；Kolorbot Skill / 通用 Agent Skills 两组已从页面和 API category 移除。
+- 按 `<目录>/<id>/SKILL.md` 读取；技能目录的 `do.mjs` 导出 `activate(api)`，AI 得到 `<skill_id>_do({ command, args })`。
 - Web 技能页的 Do 技能显示 **Do** 标识；详情显示 SKILL.md。
 - `api.settings({ load, actions })` 注册设置页；注册后技能条右侧出现 `icons/setting.svg` 齿轮。`load` 返回 images/links/actions，POST 动作后刷新。
-- BrowserUse 设置页列出 `shots/` 全部结果图，支持一键清理，并提供实时预览链接；DeepSeek 搜索不注册设置页。
+- BrowserUse/DeepSeek 等设置页只在对应技能放进 `agent/skills` 后出现。
 - MCP 功能已移除：不再读取 `kolor.json`，不再有 MCP 页面/API/工具。
 
 ### 3.6 提供商与模型
@@ -218,7 +216,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 
 - 侧栏：
   - 顶部 KolorBot logo；
-  - 两组分割线：**对话** | **技能、模型** | **任务、历史、Agent 技能**；
+  - 两组分割线：**对话** | **模型** | **任务、历史、技能**；
   - 底部 **agent 卡片**：左侧圆形头像（来自 AI.md `head-image`，缺失显示名字首字），右侧名字，最右 `⋯`；
   - `⋯` 菜单只有 **设定**。
 - Agent 识别：
@@ -250,7 +248,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
   - 只显示 AI.md 预览、路径、大小、名字/头像路径、固定格式提示；
   - 不再有旧日记开关、日记预览、日记刷新。
 - 模型页：提供商列表、添加、刷新模型、删除、当前模型选择。
-- 技能页：KolorBot Skill / 通用 Agent Skills 两组；Agent 专属技能从侧栏「Agent 技能」进入；Do 标识、技能详情。
+- 技能页：只显示 Agent Skill；Do 标识、技能详情。
 - 移动端 ≤900px：左侧抽屉、遮罩、Esc 关闭、输入框 16px 字号。
 
 ### 3.9 Windows release
@@ -261,8 +259,8 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 打包前需要把源码 `packages/kolorbot-web/public` 和 `inner/` 复制到 `staging/`；当前构建脚本会读取 `staging/public`。
 - 当前 release：
   - 版本 0.4.0
-  - 大小 136,421,888 bytes
-  - SHA256 `FA893E7B40464E56272D9E1ABB8EB6873E07B13A983D5C593D6AA5D3FEE2E787`
+  - 大小 136,420,864 bytes
+  - SHA256 `1DA0799D2F22A5B24DD01C635FAB447D0C98E8899C1CFB5BE72898040CC86A36`
 - 运行中的 `KolorBotMain.exe` 会锁住输出文件；打包前先关闭旧进程，或先改名旧 exe 再构建。
 - 未显式指定端口时，CLI、release 和 `restart.cmd` 都按 **3399 → 3420 → 随机** 选择；显式 `--port` / `KOLOR_WEB_PORT` 不回退。
 
@@ -300,7 +298,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - `KOLOR_FRAME_ROOT` 可改 agent 的 workspace 根目录。
 - AI.md、memory/ 里的 Markdown 都是普通文件，可直接编辑/备份。
 - 2026-11-17 起默认数据目录从 `~/.kolor` 改为 `~/.kolorbot`；现有数据已迁移，旧目录备份在 `C:\Users\jiayi\.kolor.backup-20261117-190135`。应用不再读取旧目录。
-- 2026-11-28 起 `workspace/` 改名为 `agent/`；`assets/`、`projects/` 等移入 `agent/workspace/`，`AI.md`、`conversation.db` 留在 `agent/`。`~/.kolorbot/skills` 是 Kolorbot Skill，不会被迁移。代码不再做自动目录迁移；以后只改读取路径。
+- 2026-11-28 起 `workspace/` 改名为 `agent/`；`assets/`、`projects/` 等移入 `agent/workspace/`，`AI.md`、`conversation.db` 留在 `agent/`。技能现在只读取 `agent/skills`；旧的 `~/.kolorbot/skills`、`~/.agents/skills` 和内置技能目录不再加载。代码不再做自动目录迁移；以后只改读取路径。
 - 2026-12-03 起 `agent/topic/<slug>/` 改为 `agent/memory/<slug>.md` + `agent/memory/segment/`；旧数据已手动迁移并备份。
 - 用户曾手动清空数据：数据库缺数据、话题 404、记忆为空都不是 bug。
 
@@ -431,7 +429,7 @@ pnpm test
 当前状态（2026-11-21）：
 - 单对话 + 话题驱动，只有一条 conversation.db；没有 scheduler/定时任务。
 - 模型只来自「模型」页的 OpenAI Chat Completions 提供商；没有内置默认模型。
-- 侧栏是 对话 / 技能 / 模型 / 任务 / 历史 / Agent 技能，带两条分组分割线；左下角 agent 卡片有圆形头像、名字和 ⋯ 菜单（只有设定）。
+- 侧栏是 对话 / 模型 / 任务 / 历史 / 技能，带两条分组分割线；左下角 agent 卡片有圆形头像、名字和 ⋯ 菜单（只有设定）。
 - 任务页按话题列出有任务的话题，点进去看全部任务并手动删除；定时任务在列表里带 dueAt。
 - 对话页标题不再显示历史图标；历史从侧栏「历史」进入。
 - 对话轮询不会强制滚到底；标题下只显示相对时间。
@@ -441,7 +439,7 @@ pnpm test
 - 新记忆文件：agent/memory/<slug>.md 话题主文件 + memory/segment/<YYYY-MM-DD-HH-mm>.md 记录；write_topic_note 只在整理任务启用。
 - 默认端口：3399 → 3420 → 随机；显式 --port / KOLOR_WEB_PORT 不回退。
 - Electron 桌面端已删除，暂停使用。
-- 测试 144/144；release SHA256 FA893E7B40464E56272D9E1ABB8EB6873E07B13A983D5C593D6AA5D3FEE2E787。
+- 测试 144/144；release SHA256 1DA0799D2F22A5B24DD01C635FAB447D0C98E8899C1CFB5BE72898040CC86A36。
 - 代码已推送到 https://github.com/zhaopingxiao/KolorBot.git。
 ```
 

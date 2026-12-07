@@ -118,7 +118,7 @@ npm run web -- --host 0.0.0.0
 
 ![工具调用](docs/tool-call.png)
 
-移动端顶部左侧的三条杠打开侧栏菜单（品牌 + 对话/技能/模型/任务/历史/Agent 技能，带两条分组分割线）。
+移动端顶部左侧的三条杠打开侧栏菜单（品牌 + 对话/模型/任务/历史/技能，带两条分组分割线）。
 
 ![移动端](docs/mobile.png)
 
@@ -128,10 +128,10 @@ npm run web -- --host 0.0.0.0
 - **后台 Bash**：`bash` 支持 `wait: true`，命令后台运行并按首个参数生成任务名（冲突时 `_2`、`_3`）；完成后若 AI 已空闲，会自动发送 `<任务名> has done.`；最多同时运行 8 个，重启不保留。
 - **历史页**：侧栏「历史」进入；直接显示所有月份日历（所有话题合并），紫色日期可点开当天**全部话题**的聊天记录和当天记忆。
 - **话题分段**：每条用户消息先判定话题；切换时插入话题分割线并换新上下文。详见 [单对话、话题与记忆](#单对话话题与记忆)。
-- 模型：侧栏「技能」下面的「模型」管理提供商（大语言模型 / 语音 / 图片 / 视频；厂商集成、OpenAI v1、代码接入），输入框上方的下拉框随时切换当前聊天模型。
+- 模型：侧栏「模型」管理提供商（大语言模型 / 语音 / 图片 / 视频；厂商集成、OpenAI v1、代码接入），输入框上方的下拉框随时切换当前聊天模型。
 - 设定：侧栏底部 agent 卡片的「⋯」→「设定」管理 AI.md，可用 `/self-md-update` / `/self-md-tell …` 创建或更新；页面不再显示日记项。
 - 输入框输入 `/` 会弹出指令补全（`/self-md-update`、`/self-md-tell`、`/update-daily-memory`），点击自动填充。
-- 技能：侧栏「技能」查看 Kolorbot Skill 和通用 Agent Skills；Agent 专属技能在侧栏「Agent 技能」。每个话题的第一条消息会带 `<system-skills>`，AI 用 `skills(id)` 工具读详情。
+- 技能：侧栏「技能」只展示 Agent 专属技能（`~/.kolorbot/agent/skills`）。每个话题的第一条消息会带 `<system-skills>`，AI 用 `skills(id)` 工具读详情。
 - 技能里的 Do：带 `do.mjs` 的技能在列表里显示 **Do** 标识，AI 会得到 `<skill_id>_do` 工具；点开技能详情查看 SKILL.md。
 - 聊天：流式输出、工具调用卡片（**默认折叠**，点开看参数 / 结果 / 状态）、停止按钮、思考时的三个点。运行中继续输入并按 Enter 会先排队，等这一轮结束后自动发出。每次工具调用前后的文字各自成段；AI 回复**边出边渲染 Markdown**。
 - 断线不丢回答：一轮对话在服务端跑，关闭标签页、刷新、切网都只是断开镜像；回来时从服务端缓冲回放整轮。同一时间只允许一轮，重复发送返回 409。
@@ -147,10 +147,7 @@ npm run web -- --host 0.0.0.0
 | `KOLOR_HOME` | `~/.kolorbot` | 数据目录（`providers.json`、`memory.json`、`agent/`；对话库和技能在 `agent/` 内） |
 | `KOLOR_CONVERSATION_DB` | `<home>/agent/conversation.db` | 单对话 / 话题数据库 |
 | `KOLOR_FRAME_ROOT` | `<home>/agent/workspace` | 内置文件/bash 工具的工作区根 |
-| `KOLOR_KOLORBOT_SKILLS_DIR` | `<home>/skills` | Kolorbot Skill（和内置技能归为一组） |
-| `KOLOR_SKILLS_DIR` | `~/.agents/skills` | 通用 Agent Skills（Claude 标准） |
 | `KOLOR_USER_SKILLS_DIR` | `<home>/agent/skills` | Agent Skill（默认 `~/.kolorbot/agent/skills`） |
-| `KOLOR_BUILTIN_SKILLS_DIR` | `<repo>/inner/skills` | 内置技能（UI 归入 Kolorbot Skill） |
 | `BROWSERUSE_VIEW_PORT` | `9223` | browseruse 技能实时画面的端口 |
 | `BROWSERUSE_HEADLESS` | `true` | browseruse 技能用 `false` 时显示真实浏览器窗口 |
 
@@ -160,7 +157,7 @@ npm run web -- --host 0.0.0.0
 
 > 2026-11-17 起默认数据目录改为 `~/.kolorbot`。当前机器的旧目录 `~/.kolor` 已迁移，备份在 `C:\Users\jiayi\.kolor.backup-20261117-190135`；应用不再读取旧目录。
 >
-> 2026-11-28 起 workspace 改名为 `agent/`；`assets/`、`projects/` 等文件移入 `agent/workspace/`，`memory/`、`AI.md`、`conversation.db` 留在 `agent/`。`~/.kolorbot/skills` 是 Kolorbot Skill，不会被迁移；`agent/skills` 是 Agent Skill。代码不再做自动目录迁移；以后改目录只改代码读取路径，旧版本用户的数据需自行迁移。
+> 2026-11-28 起 workspace 改名为 `agent/`；`assets/`、`projects/` 等文件移入 `agent/workspace/`，`memory/`、`AI.md`、`conversation.db` 留在 `agent/`。技能现在只读取 `agent/skills`；旧的 `~/.kolorbot/skills`、`~/.agents/skills` 和内置技能目录不再加载。代码不再做自动目录迁移；以后改目录只改代码读取路径，旧版本用户的数据需自行迁移。
 
 ### 如何运行 TypeScript
 
@@ -660,20 +657,18 @@ review - 按仓库规范审阅 diff……
 
 - 同一话题内不重复注入；切换话题会重新注入，因为上下文是新的。
 - 列表为空时不注入空标签。
-- AI 需要细节时调用内置的 `skills(id)` 工具，拿到完整 `SKILL.md` 和该技能的文件列表（所有技能目录都会查）。
+- AI 需要细节时调用内置的 `skills(id)` 工具，拿到完整 `SKILL.md` 和该技能的文件列表（只查 Agent Skill 目录）。
 
-### 技能的三个组
+### 技能（Agent Skill）
 
-Web 端把技能分成三组，侧栏「技能」页展示 Kolorbot Skill 和通用 Agent Skills；Agent 专属技能在侧栏「Agent 技能」：
+Web 端只保留 Agent Skill，目录是 `<home>/agent/skills`（`KOLOR_USER_SKILLS_DIR` 可覆盖）：
 
-| 组 | 目录 | 说明 |
-| --- | --- | --- |
-| Kolorbot Skill | `<home>/skills`（`KOLOR_KOLORBOT_SKILLS_DIR`）+ 源码 `inner/skills` | 侧栏技能页上半部分；内置技能也归到这里 |
-| 通用 Agent Skills | `~/.agents/skills`（`KOLOR_SKILLS_DIR` 可覆盖） | 侧栏技能页下半部分 |
-| Agent Skill | `<home>/agent/skills`（`KOLOR_USER_SKILLS_DIR` 可覆盖） | 侧栏「Agent 技能」 |
+```text
+~/.kolorbot/agent/skills/<id>/SKILL.md
+```
 
-- 技能按 `<目录>/<id>/SKILL.md` 组织；同名技能按 **Agent Skill → Kolorbot Skill → 内置 → 通用 Agent Skills** 的优先级取第一个，不会重复注入。
-- 所有目录的 `do.mjs` 都会在启动时加载；同一个技能 id 只保留优先级最高的目录。
+- 侧栏「技能」页只展示这一组；Kolorbot Skill 和通用 Agent Skills 的页面分组已移除。
+- 技能按 `<目录>/<id>/SKILL.md` 组织；所有 `do.mjs` 在启动时加载。
 - SKILL.md 列表在下一轮重新读取；新增/修改 `do.mjs` 需要重启服务重新加载。
 
 ### Skill code 网页插件
