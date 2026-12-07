@@ -1889,3 +1889,18 @@ button:focus-visible {
 .sidebar-nav .agent-card { margin: 4px 0; padding: 6px 8px; border-top: 0; border-radius: 8px; }
 .sidebar-nav .agent-card:hover { background: #f1f5f9; }
 .sidebar-nav .agent-card .agent-menu { top: calc(100% + 4px); bottom: auto; }
+/* Agent card and agent detail page */
+.sidebar-nav .agent-card { cursor: pointer; }
+.sidebar-nav .agent-card:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; }
+#page-agent { overflow-y: auto; overscroll-behavior: contain; }
+.agent-settings-block { padding: 16px 18px; border: 1px solid #e5e7eb; border-radius: 14px; background: #fff; }
+.agent-settings-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.agent-settings-title { margin: 0; color: #0f172a; font-size: 18px; }
+.agent-settings-meta { display: flex; align-items: baseline; gap: 10px; color: #64748b; font-size: 12px; }
+#agent-settings-name { color: #0f172a; font-weight: 600; }
+#agent-settings-size { font-variant-numeric: tabular-nums; }
+.agent-settings-block .form-hint { margin-bottom: 0; }
+.agent-section { margin-top: 28px; }
+.agent-section-title { margin: 0 0 10px; color: #0f172a; font-size: 16px; }
+.agent-run { padding: 12px 14px; border: 1px solid #e5e7eb; border-radius: 12px; background: #fff; }
+.agent-run .nav-icon { width: 22px; height: 22px; }.agent-section .topic-empty { padding: 2px 0; }

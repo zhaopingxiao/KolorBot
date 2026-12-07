@@ -28,22 +28,12 @@
 
           <div class="nav-divider" role="separator"></div>
 
-          <div class="agent-card">
+          <div class="agent-card" id="agent-card" role="button" tabindex="0" title="打开 Agent 设定">
             <div class="agent-avatar" aria-hidden="true">
               <span id="agent-avatar-fallback">K</span>
               <img id="agent-avatar-image" class="hidden" alt="" />
             </div>
             <div class="agent-name" id="agent-name">KolorBot</div>
-            <button
-              id="agent-menu-button"
-              class="agent-menu-button"
-              aria-label="打开智能体菜单"
-              aria-haspopup="menu"
-              aria-expanded="false"
-            >⋯</button>
-            <div id="agent-menu" class="agent-menu hidden" role="menu">
-              <button type="button" data-agent-page="memory" role="menuitem">设定</button>
-            </div>
           </div>
 
           <button class="nav-item" data-page="models">
@@ -196,34 +186,40 @@
           </div>
         </section>
 
-        <section id="page-memory" class="page hidden">
+        <section id="page-agent" class="page hidden">
           <div class="page-inner">
-            <p class="page-lead">
-              设定是 AI 的人设文件。固定头部：第一行 <code># 名字</code>，下一段
-              <code>## head-image</code>，再下一行 <code>&gt; 头像路径</code>。
-            </p>
-            <div class="memory-section">
-              <div class="list-item">
-                <div class="grow">
-                  <div class="list-name">设定</div>
-                  <div class="list-sub" id="self-sub">AI 的名字、性格和对自身的了解（agent/AI.md）</div>
+            <section class="agent-settings-block">
+              <div class="agent-settings-head">
+                <h2 class="agent-settings-title">设定</h2>
+                <div class="agent-settings-meta">
+                  <span id="agent-settings-name">KolorBot</span>
+                  <span id="agent-settings-size">AI.md —</span>
                 </div>
               </div>
-
-              <div class="memory-path">
-                <span id="self-path" class="memory-path-text"></span>
-                <button id="self-refresh" class="text-button">刷新</button>
-              </div>
-              <p id="self-identity" class="memory-identity"></p>
-              <pre class="memory-format"># 名字
-## head-image
-&gt; 头像路径</pre>
-              <pre id="self-preview" class="skill-detail" aria-live="polite"></pre>
               <p class="form-hint">
                 发送 <code>/self-md-update</code> 让 AI 按当前对话更新设定；发送
                 <code>/self-md-tell 你是一个温柔的 AI…</code> 让它按你给的信息更新。AI.md 超过 1 MiB 需要删减。
               </p>
-            </div>
+            </section>
+
+            <section class="agent-section">
+              <h2 class="agent-section-title">运行在</h2>
+              <div id="agent-runs" class="list"></div>
+            </section>
+
+            <section class="agent-section">
+              <h2 class="agent-section-title">连接的设备</h2>
+              <div id="agent-devices" class="list">
+                <p class="topic-empty">暂无连接的设备。</p>
+              </div>
+            </section>
+
+            <section class="agent-section">
+              <h2 class="agent-section-title">连接的 Agent</h2>
+              <div id="agent-agents" class="list">
+                <p class="topic-empty">暂无连接的 Agent。</p>
+              </div>
+            </section>
           </div>
         </section>
       </main>

@@ -15,7 +15,6 @@ const state = {
   /** The stream this page is currently mirroring, if any. */
   live: null,
   providerData: null,
-  memory: null,
   /** A message typed while a turn was running; sent when it finishes. */
   queued: null,
   /** Optimistic user bubble shown while the topic is being classified. */
@@ -332,14 +331,6 @@ function renderAgent() {
   }
 }
 
-function setAgentMenu(open) {
-  $('#agent-menu').classList.toggle('hidden', !open);
-  $('#agent-menu-button').setAttribute('aria-expanded', String(open));
-}
-
-function closeAgentMenu() {
-  setAgentMenu(false);
-}
 /* ---------------- sessions ---------------- */
 
 /** Load the single conversation and rebuild the header. */
@@ -403,13 +394,13 @@ const PAGES = {
   skills: { title: '技能', subtitle: 'Agent 专属技能 / agent/skills' },
   tasks: { title: '任务', subtitle: '话题任务 / 定时任务' },
   models: { title: '模型', subtitle: '厂商集成 / OpenAI v1 / 代码接入' },
-  memory: { title: '设定', subtitle: 'AI 人设 / AI.md' },
+  agent: { title: 'Agent', subtitle: '设定 / 运行环境' },
 };
 
 function pageFromHash() {
   if (location.hash.startsWith('#/topics')) return 'topics';
   if (location.hash.startsWith('#/tasks')) return 'tasks';
-  const match = /^#\/(chat|local|skills|models|memory)$/.exec(location.hash);
+  const match = /^#\/(chat|local|skills|models|agent)$/.exec(location.hash);
   return match === null ? 'chat' : match[1];
 }
 
@@ -450,9 +441,12 @@ function showPage(name, syncHash = true) {
     if (changed) void loadLocal();
     return;
   }
+  if (name === 'agent') {
+    if (changed) void loadAgentPage();
+    return;
+  }
   if (!changed) return;
   if (name === 'models') void loadProviders();
-  else if (name === 'memory') void loadMemory();
   else if (state.live === null) renderMessages(false);
 }
 
@@ -2416,41 +2410,39 @@ async function removeProvider(provider) {
   }
 }
 
-/* ---------------- memory ---------------- */
+/* ---------------- agent ---------------- */
 
-function openMemory() {
-  showPage('memory');
-}
-
-async function loadMemory() {
+async function loadAgentPage() {
+  let memory;
+  let local;
   try {
-    state.memory = await api('/api/memory');
+    [memory, local] = await Promise.all([api('/api/memory'), api('/api/local')]);
   } catch (error) {
     toast(error.message, 'error');
     return;
   }
-  renderMemory();
-  void loadAgent();
-}
 
-function renderMemory() {
-  const data = state.memory;
-  if (!data) return;
-  const self = data.self;
-  const size = formatBytes(self?.sizeBytes ?? 0);
-  $('#self-path').textContent = self?.overLimit
-    ? `${self.relativePath} · ${size} / 1 MiB（超出，需要删减）`
-    : `${self?.relativePath ?? 'AI.md'} · ${size}`;
-  const name = String(self?.name ?? '').trim();
-  const headImage = String(self?.headImage ?? '').trim();
-  $('#self-identity').textContent =
-    name === ''
-      ? '还没有解析到名字和头像路径。'
-      : `名字：${name}　头像：${headImage === '' ? '未设置' : headImage}`;
-  const selfPreview = $('#self-preview');
-  selfPreview.textContent = self?.content?.trim()
-    ? self.content
-    : '还没有设定文件 (agent/AI.md)。发送 /self-md-update 或 /self-md-tell … 让 AI 创建。';
+  const self = memory?.self ?? {};
+  const name = String(self.name ?? '').trim() || 'KolorBot';
+  const size = formatBytes(self.sizeBytes ?? 0);
+  $('#agent-settings-name').textContent = name;
+  $('#agent-settings-size').textContent =
+    `AI.md ${size}${self.overLimit === true ? '（超过 1 MiB）' : ''}`;
+
+  const runs = $('#agent-runs');
+  runs.innerHTML = '';
+  const hostname = String(local?.device?.hostname ?? '').trim() || '本机';
+  const item = el('div', 'list-item agent-run');
+  const icon = document.createElement('img');
+  icon.className = 'nav-icon';
+  icon.src = '/icons/computer.svg';
+  icon.alt = '';
+  item.appendChild(icon);
+  const grow = el('div', 'grow');
+  grow.appendChild(el('div', 'list-name', hostname));
+  grow.appendChild(el('div', 'list-sub', '本机'));
+  item.appendChild(grow);
+  runs.appendChild(item);
 }
 
 function formatBytes(bytes) {
@@ -2502,7 +2494,6 @@ function wire() {
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       closeDrawers();
-      closeAgentMenu();
       hideCommandMenu();
       closeSkillSettings();
     }
@@ -2546,18 +2537,17 @@ function wire() {
       showPage(page);
     });
   }
-  $('#agent-menu-button').addEventListener('click', (event) => {
-    event.stopPropagation();
-    setAgentMenu($('#agent-menu').classList.contains('hidden'));
-  });
-  for (const item of document.querySelectorAll('[data-agent-page]')) {
-    item.addEventListener('click', () => {
-      closeAgentMenu();
-      if (item.dataset.agentPage === 'memory') openMemory();
-    });
-  }
-  document.addEventListener('click', (event) => {
-    if (!event.target.closest('.agent-card')) closeAgentMenu();
+  const agentCard = $('#agent-card');
+  const openAgentPage = () => {
+    if (state.page === 'agent') void loadAgentPage();
+    else showPage('agent');
+  };
+  agentCard.addEventListener('click', openAgentPage);
+  agentCard.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      openAgentPage();
+    }
   });
   $('#topic-day-back').addEventListener('click', () => {
     location.hash = '#/topics';
@@ -2569,7 +2559,6 @@ function wire() {
     tab.addEventListener('click', () => setTopicTab(tab.dataset.topicTab));
   }
   window.addEventListener('hashchange', () => showPage(pageFromHash(), false));
-  $('#self-refresh').addEventListener('click', () => void loadMemory());
   $('#provider-protocol').addEventListener('change', () => updateProviderForm());
   $('#provider-vendor').addEventListener('change', () => {
     const vendor = currentProviderVendor();

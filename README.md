@@ -130,7 +130,7 @@ npm run web -- --host 0.0.0.0
 - **本机页**：侧栏「本机」查看主机名、系统、CPU/内存、运行时间、版本、数据目录和模型配置路径；下方「连接的 Agent」只列出本机 Agent。
 - **话题分段**：每条用户消息先判定话题；切换时插入话题分割线并换新上下文。详见 [单对话、话题与记忆](#单对话话题与记忆)。
 - 模型：侧栏「模型」管理提供商（大语言模型 / 语音 / 图片 / 视频；厂商集成、OpenAI v1、代码接入），输入框上方的下拉框随时切换当前聊天模型。
-- 设定：侧栏分割线下 agent 卡片的「⋯」→「设定」管理 AI.md，可用 `/self-md-update` / `/self-md-tell …` 创建或更新；页面不再显示日记项。
+- 设定：点击侧栏 agent 卡片直接进入 Agent 页；顶部设定显示名字、AI.md 大小和 `/self-md-update` / `/self-md-tell` 提示，更新走这些命令或手动编辑 AI.md。
 - 输入框输入 `/` 会弹出指令补全（`/self-md-update`、`/self-md-tell`、`/update-daily-memory`），点击自动填充。
 - 技能：侧栏「技能」只展示 Agent 专属技能（`~/.kolorbot/agent/skills`）。每个话题的第一条消息会带 `<system-skills>`，AI 用 `skills(id)` 工具读详情。
 - 技能里的 Do：带 `do.mjs` 的技能在列表里显示 **Do** 标识，AI 会得到 `<skill_id>_do` 工具；点开技能详情查看 SKILL.md。
@@ -422,7 +422,7 @@ async function generate(input, context) {
 
 ![记忆](docs/memory.png)
 
-agent 卡片的「⋯」→「设定」页面只显示 AI.md。新 segment 的记忆按主要话题注入：
+Agent 页的设定区只显示名字和 AI.md 大小。新 segment 的记忆按主要话题注入：
 
 ```text
 <system-memory>
