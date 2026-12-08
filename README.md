@@ -62,7 +62,7 @@ kolorbot/
 ```bash
 pnpm install
 pnpm build
-pnpm test      # 142 个测试
+pnpm test      # 144 个测试
 pnpm demo      # 完全离线：本地假模型 + 本地工具
 ```
 
@@ -118,7 +118,7 @@ npm run web -- --host 0.0.0.0
 
 ![工具调用](docs/tool-call.png)
 
-移动端顶部左侧的三条杠打开侧栏菜单（品牌 + Agent、对话、模型、项目、历史、技能）。
+移动端顶部左侧的三条杠打开侧栏菜单（品牌 + Agent、对话、模型、项目、通知、历史、技能）。
 
 ![移动端](docs/mobile.png)
 
@@ -513,6 +513,15 @@ Agent 页的设定区只显示名字和 AI.md 大小。新 segment 的记忆按�
 - 如果和普通心跳相撞，心跳让路（`hasDueTask` / `isRunning` 检查），优先执行定时项目；
 - 项目页「项目」按话题展示所有项目，可以手动删除；`GET /api/projects` 返回有项目的话题。
 
+### 通知
+
+- 新页面「通知」（`#/notifications`，图标 `notice`）显示 Markdown 通知，来源标记为 **心跳**、**定时项目** 或 **对话**。
+- AI 用 `send_notification({ title?, content })` 发送；`content` 是 Markdown。
+- 心跳和定时项目的提示词要求完成前调用一次 `send_notification`，把结果写进通知页。
+- 普通对话中用户说“发个通知…”时，AI 直接调用同一个工具。
+- 通知存在 `conversation.db` 的 `notifications` 表；页面可刷新、单条删除或清空。
+- API：`GET /api/notifications`、`DELETE /api/notifications/:id`、`DELETE /api/notifications`（清空）。
+
 不再读取 `~/.kolorbot/agent/HEARTBEAT.md`。
 
 查看状态：
@@ -542,6 +551,7 @@ topics          (slug, name, created_at, updated_at)
 segments        (id, topic_slug, topics_json, started_at, ended_at, memory_signature, memory_file, diary_at)
 messages        (id, segment_id, topic_slug, role, data_json, created_at)
 topic_tasks     (id, topic_slug, kind, title, detail, status, position, follow_up_at, due_at, source_message_id, created_at, updated_at)
+notifications   (id, title, content, source, created_at)
 ```
 
 整个应用只有一条对话；`segments` 是一次「话题访问」。切换话题（包括切回旧话题）会新建 segment，模型上下文只包含当前 segment 的消息。旧的多会话数据已归档到 `D:\deepseek_harness_workspace\backup\kolorbot-memory-2026-11-14`。
@@ -991,6 +1001,9 @@ const removeField = kb.setGlobal('myField', 123);
 | GET | `/api/topics/:slug/projects` | 该话题的全部项目（含已完成） |
 | GET | `/api/projects` | 所有有项目的话题 + 项目计数 |
 | DELETE | `/api/projects/:id` | 手动删除一个项目（并刷新定时器） |
+| GET | `/api/notifications` | 通知列表（最新在前） |
+| DELETE | `/api/notifications/:id` | 删除一条通知 |
+| DELETE | `/api/notifications` | 清空通知 |
 | GET | `/api/heartbeat` | 心跳 nextAt/lastAt/checkedAt/scheduledNextAt + 活动项目 |
 | POST | `/api/diary/organize` | 把所有未整理片段交给独立记忆 Agent（异步 202） |
 | GET/POST | `/api/providers` | 提供商列表（key 已脱敏）/ 添加并识别模型 |
@@ -1076,13 +1089,13 @@ Content-Type: application/json
 pnpm test
 ```
 
-共 142 个测试：
+共 144 个测试：
 
 - `kolorbot-agent-loop`（61）：SSE 分片、流式工具调用拼装、并行/独占调度、取消、超时、上下文导入校验、真实 HTTP 假模型端到端；KolorFrame 的读写、目录、bash、后台任务、skills、`read_image`。
-- `kolorbot-conversation`（8）：话题复用、segment 切换、消息持久化、增量消息窗口、最后 10 条文本、项目顺序与定时项目、项目状态/跟进时机持久化、未知话题拒绝、默认数据目录。
+- `kolorbot-conversation`（9）：话题复用、segment 切换、消息持久化、增量消息窗口、最后 10 条文本、项目顺序与定时项目、项目状态/跟进时机持久化、通知存储/删除/清空、未知话题拒绝、默认数据目录。
 - `kolorbot-skills`（9）：frontmatter 解析、列表、描述回退、签名变化、详情与文件列表、缺失目录。
 - `kolorbot-memory`（11）：`<system-memory>` / `<system-last-message>`、话题文件、日记片段查找（今天→最近→最早）、1 MiB 截断、`/self-md-*` 命令、话题日记触发文案。
-- `kolorbot-web`（53）：静态页/配置/单对话 API、话题判定与切换、跨天强制分段、话题记忆与上一话题最后 10 条注入、同一话题不重复注入、工具调用落库、`/api/memory`、独立整理 Agent（write_topic_note + segment 文件 + 项目发现）、话题日历/当天片段 API、CLI 子命令、提供商存储与模型切换、外部消息回调、端口 3399 → 3420 → 随机回退、skill code 插件服务、自动整理、今日对话过滤、do 工具、心跳到期项目、项目增改/定时项目/项目页 API。
+- `kolorbot-web`（55）：静态页/配置/单对话 API、话题判定与切换、跨天强制分段、话题记忆与上一话题最后 10 条注入、同一话题不重复注入、工具调用落库、`/api/memory`、独立整理 Agent（write_topic_note + segment 文件 + 项目发现）、话题日历/当天片段 API、CLI 子命令、提供商存储与模型切换、外部消息回调、端口 3399 → 3420 → 随机回退、skill code 插件服务、自动整理、今日对话过滤、do 工具、心跳到期项目、项目增改/定时项目/项目页 API、通知工具与通知 API。
 
 全部测试不需要网络和 API key。
 

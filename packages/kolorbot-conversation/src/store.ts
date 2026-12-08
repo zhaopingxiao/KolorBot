@@ -8,6 +8,8 @@ import type {
   ConversationStoreOptions,
   ConversationView,
   ListTopicTasksOptions,
+  NotificationRecord,
+  NotificationSource,
   Segment,
   StoredMessage,
   Topic,
@@ -57,10 +59,20 @@ interface TaskRow {
   updated_at: string;
 }
 
+interface NotificationRow {
+  id: string;
+  title: string;
+  content: string;
+  source: string;
+  created_at: string;
+}
+
 const MAX_TOPIC_NAME = 80;
 const MAX_SLUG = 60;
 const MAX_TASK_TITLE = 200;
 const MAX_TASK_DETAIL = 4000;
+const MAX_NOTIFICATION_TITLE = 200;
+const MAX_NOTIFICATION_CONTENT = 50_000;
 const TASK_STATUSES: readonly TopicTaskStatus[] = [
   'pending',
   'in_progress',
@@ -147,6 +159,14 @@ export class ConversationStore {
       );
       CREATE INDEX IF NOT EXISTS idx_topic_tasks_position ON topic_tasks(position);
       CREATE INDEX IF NOT EXISTS idx_topic_tasks_topic ON topic_tasks(topic_slug, position);
+      CREATE TABLE IF NOT EXISTS notifications (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'other',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at);
       CREATE TABLE IF NOT EXISTS conversation_meta (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
@@ -556,6 +576,55 @@ export class ConversationStore {
     return Number(result.changes) > 0;
   }
 
+  addNotification(input: {
+    content: string;
+    title?: string;
+    source?: NotificationSource;
+  }): NotificationRecord {
+    const content = input.content.trim();
+    if (content === '') throw new KolorStateError('notification content must not be empty');
+    if (Array.from(content).length > MAX_NOTIFICATION_CONTENT) {
+      throw new KolorStateError(
+        `notification content must be at most ${MAX_NOTIFICATION_CONTENT} characters`,
+      );
+    }
+    const title = (input.title ?? '').trim();
+    if (Array.from(title).length > MAX_NOTIFICATION_TITLE) {
+      throw new KolorStateError(
+        `notification title must be at most ${MAX_NOTIFICATION_TITLE} characters`,
+      );
+    }
+    const source = normalizeNotificationSource(input.source);
+    const now = new Date().toISOString();
+    const id = `notice_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+    this.#db
+      .prepare(
+        'INSERT INTO notifications (id, title, content, source, created_at) VALUES (?, ?, ?, ?, ?)',
+      )
+      .run(id, title, content, source, now);
+    return { id, title, content, source, createdAt: now };
+  }
+
+  listNotifications(limit = 200): NotificationRecord[] {
+    const count = Math.max(1, Math.min(500, Math.trunc(limit)));
+    const rows = this.#db
+      .prepare(
+        'SELECT id, title, content, source, created_at FROM notifications ORDER BY created_at DESC, rowid DESC LIMIT ?',
+      )
+      .all(count) as unknown as NotificationRow[];
+    return rows.map(toNotification);
+  }
+
+  deleteNotification(id: string): boolean {
+    const result = this.#db.prepare('DELETE FROM notifications WHERE id = ?').run(id);
+    return Number(result.changes) > 0;
+  }
+
+  clearNotifications(): number {
+    const result = this.#db.prepare('DELETE FROM notifications').run();
+    return Number(result.changes);
+  }
+
   meta(key: string): string | undefined {
     const row = this.#db
       .prepare('SELECT value FROM conversation_meta WHERE key = ?')
@@ -668,6 +737,28 @@ function toMessage(row: MessageRow): StoredMessage {
     message: JSON.parse(row.data_json) as AgentMessage,
     createdAt: row.created_at,
   };
+}
+
+function toNotification(row: NotificationRow): NotificationRecord {
+  return {
+    id: row.id,
+    title: row.title,
+    content: row.content,
+    source: normalizeNotificationSource(row.source),
+    createdAt: row.created_at,
+  };
+}
+
+function normalizeNotificationSource(value: string | undefined): NotificationSource {
+  if (
+    value === 'chat' ||
+    value === 'heartbeat' ||
+    value === 'scheduled' ||
+    value === 'other'
+  ) {
+    return value;
+  }
+  return 'other';
 }
 
 function toTask(row: TaskRow): TopicTask {

@@ -39,6 +39,11 @@
             <img class="nav-icon" src="/icons/task.svg" alt="" width="18" height="18" />
             <span>项目</span>
           </button>
+
+          <button class="nav-item" data-page="notifications">
+            <img class="nav-icon" src="/icons/notice.svg" alt="" width="18" height="18" />
+            <span>通知</span>
+          </button>
           <button class="nav-item" data-page="topics">
             <img class="nav-icon" src="/icons/history.svg" alt="" width="18" height="18" />
             <span>历史</span>
@@ -77,6 +82,20 @@
               </div>
             </div>
           </footer>
+        </section>
+
+        <section id="page-notifications" class="page hidden">
+          <div class="page-inner">
+            <p class="page-lead">心跳、定时项目和普通对话发送的 Markdown 通知。</p>
+            <div class="notice-toolbar">
+              <span id="notice-count" class="notice-count">0 条通知</span>
+              <div class="notice-actions">
+                <button id="notice-refresh" class="text-button" type="button">刷新</button>
+                <button id="notice-clear" class="text-button danger" type="button">清空</button>
+              </div>
+            </div>
+            <div id="notice-list" class="notice-list"></div>
+          </div>
         </section>
 
         <section id="page-topics" class="page hidden">

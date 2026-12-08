@@ -10,7 +10,7 @@
 >
 > 代码基线：当前 `origin/main`（具体提交见 `git log`）
 >
-> 当前状态：`pnpm build` / `pnpm test` 全部通过（142 个测试），单对话 + 话题驱动；Windows 单文件 release 已更新。
+> 当前状态：`pnpm build` / `pnpm test` 全部通过（144 个测试），单对话 + 话题驱动；Windows 单文件 release 已更新。
 
 ## 1. 这个项目是什么
 
@@ -62,7 +62,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 事件流、取消、超时、`concludeTurn`、上下文导入导出。
 - 本地工具：文件读写、bash、后台 bash、技能读取、`read_image`。`read_image` 会把图片附到下一次模型请求；不支持视觉的模型自动降级。
 - 后台 bash：`bash({ wait: true })` 立即返回任务名（首个命令参数 + `_2`/`_3`），后台输出由 `read_bash_output` 读取，`stop_bash` 停止；最多 8 个同时运行，重启不保留。完成时通过 Web 会话通知 AI。
-- `KOLOR_SYSTEM_PROMPT` 描述：话题组织、`get-topic-list` / `get-day-do` / `get-topic-do` 可读、`write_topic_note` 等写入只在整理任务启用；项目用 `project_list` / `project_schedule` / `project_update`，发现项目只在整理任务用 `project_add`。
+- `KOLOR_SYSTEM_PROMPT` 描述：话题组织、`get-topic-list` / `get-day-do` / `get-topic-do` 可读、`write_topic_note` 等写入只在整理任务启用；项目用 `project_list` / `project_schedule` / `project_update`，发现项目只在整理任务用 `project_add`；通知用 `send_notification`。
 
 ### 3.2 单对话与话题（`kolorbot-conversation`）
 
@@ -160,6 +160,15 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 服务重启时把残留的 `in_progress` 定时项目标 blocked，避免永久卡住。
 - 项目页「项目」按话题列出所有项目（含 done/cancelled），点话题看全部项目，可手动删除；删除会刷新定时器。
 
+### 3.4.3 通知
+
+- 新页面「通知」（`#/notifications`，图标 `notice`），按最新在前显示 Markdown 通知。
+- 工具 `send_notification({ title?, content })`：`content` 是 Markdown；来源由所在 AgentPool 固定，`chat` / `heartbeat` / `scheduled`。
+- 普通对话中用户要求发送通知时，主 Agent 直接调用。
+- 心跳和定时项目完成前必须调用一次，把结果摘要写进通知页。
+- 通知存在 `conversation.db` 的 `notifications` 表；页面支持刷新、单条删除、清空。
+- API：`GET /api/notifications`、`DELETE /api/notifications/:id`、`DELETE /api/notifications`（清空）。
+
 ### 3.5 技能与 Do（`kolorbot-skills`）
 
 只保留 Agent Skill：
@@ -223,7 +232,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 
 - 侧栏：
   - 顶部 KolorBot logo；
-  - 导航顺序：**agent 卡片、对话、模型、项目、历史、技能**，没有分割线；
+  - 导航顺序：**agent 卡片、对话、模型、项目、通知、历史、技能**，没有分割线；
   - **agent 卡片**在侧栏最上面、对话上方：左侧圆形头像（来自 AI.md `head-image`，缺失显示名字首字），右侧名字；整张卡片可点击进入 Agent 页；
 - Agent 识别：
   - 名字来自 AI.md 第一行 `# 名字`；
@@ -249,6 +258,12 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
   - 点日期进入当天全部话题的聊天记录 + 当天记忆；
   - 聊天片段分隔线显示圆角话题名徽标和加深的时间徽标（如 `打招呼` + `08:27`）；
   - 日历日期来自对话 segment；日期切换时重置滚动位置。
+- 项目页（`#/projects`，图标 `task.svg`）：
+  - 按话题汇总心跳跟进、固定、定时项目；
+  - 进入话题后显示项目状态、跟进时机/执行时间、主内容和删除按钮。
+- 通知页（`#/notifications`，图标 `notice.svg`）：
+  - 最新在前的 Markdown 通知卡片，来源标记为心跳 / 定时项目 / 对话；
+  - 支持刷新、单条删除、清空。
 - Agent 页（`#/agent`，点击侧栏 agent 卡片进入）：
   - 顶部「设定」只显示名字、AI.md 大小和 `/self-md-update` / `/self-md-tell` 提示；
   - 不再显示 AI.md 预览、路径、固定格式或刷新；
@@ -265,8 +280,8 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 打包前需要把源码 `packages/kolorbot-web/public` 和 `inner/` 复制到 `staging/`；当前构建脚本会读取 `staging/public`。
 - 当前 release：
   - 版本 0.4.0
-  - 大小 136,421,888 bytes
-  - SHA256 `D6F11225B17751835B22992F0C9FAE0DCEC421FBEA5C1268F0A0D02DF8E1F900`
+  - 大小 136,428,544 bytes
+  - SHA256 `EBA5E433D80227934D9CC53BE2CB8261E9B1611BBDF1C1BEF03A18189D868B35`
 - 运行中的 `KolorBotMain.exe` 会锁住输出文件；打包前先关闭旧进程，或先改名旧 exe 再构建。
 - 未显式指定端口时，CLI、release 和 `restart.cmd` 都按 **3399 → 3420 → 随机** 选择；显式 `--port` / `KOLOR_WEB_PORT` 不回退。
 
@@ -292,7 +307,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 ├── memory.json           # 自动整理开关
 └── agent/
     ├── providers.json    # 模型提供商 / active 模型 / key
-    ├── conversation.db   # topics / segments / messages / topic_tasks
+    ├── conversation.db   # topics / segments / messages / topic_tasks / notifications
     ├── skills/           # Agent Skill
     ├── AI.md             # 固定头部 + 性格/自我认知
     ├── memory/
@@ -323,6 +338,9 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 | GET | `/api/projects` | 有项目的话题及项目计数 |
 | GET | `/api/topics/:slug/projects` | 某话题的全部项目 |
 | DELETE | `/api/projects/:id` | 手动删除一个项目（并刷新定时器） |
+| GET | `/api/notifications` | 通知列表（最新在前） |
+| DELETE | `/api/notifications/:id` | 删除一条通知 |
+| DELETE | `/api/notifications` | 清空通知 |
 | GET | `/api/agent` | Agent 名字、头像路径、`avatarUrl` |
 | GET | `/api/agent/avatar` | 读取 AI.md 指向的本地头像文件 |
 | GET | `/api/calendar` | 所有话题合并后的对话日历 |
@@ -371,12 +389,12 @@ npm run web       # 默认尝试 3399 -> 3420 -> 随机
 当前测试：
 
 ```text
-pnpm test  ✅ 142/142
+pnpm test  ✅ 144/144
   kolorbot-agent-loop 61
-  kolorbot-conversation 8
+  kolorbot-conversation 9
   kolorbot-skills     9
   kolorbot-memory     11
-  kolorbot-web        53
+  kolorbot-web        55
 ```
 
 UI 没有自动化浏览器测试。改 `public/app.js` 后至少手测：发送/流式、话题切换、刷新重连、取消、滚动、Markdown、agent 卡片、指令补全、设定页。
@@ -402,7 +420,7 @@ UI 没有自动化浏览器测试。改 `public/app.js` 后至少手测：发送
 17. **`--host 0.0.0.0` 会暴露无鉴权 UI**。
 18. **静态资源必须进 `STATIC_FILES`**；只放 public 不会自动可访问。
 19. **打包前关掉运行中的 exe**，否则 copyfile EBUSY。
-20. **测试数不要写回旧值**：当前 142（conversation 8；memory 11；agent-loop 61；web 53）。
+20. **测试数不要写回旧值**：当前 144（conversation 9；memory 11；agent-loop 61；web 55）。
 
 ## 8. 已知限制 / 可以继续做
 
@@ -445,7 +463,7 @@ pnpm test
 - 新记忆文件：agent/memory/<slug>.md 话题主文件 + memory/segment/<YYYY-MM-DD-HH-mm>.md 记录；write_topic_note 只在整理任务启用。
 - 默认端口：3399 → 3420 → 随机；显式 --port / KOLOR_WEB_PORT 不回退。
 - Electron 桌面端已删除，暂停使用。
-- 测试 142/142；release SHA256 D6F11225B17751835B22992F0C9FAE0DCEC421FBEA5C1268F0A0D02DF8E1F900。
+- 测试 144/144；release SHA256 EBA5E433D80227934D9CC53BE2CB8261E9B1611BBDF1C1BEF03A18189D868B35。
 - 代码已推送到 https://github.com/zhaopingxiao/KolorBot.git。
 ```
 
@@ -460,6 +478,7 @@ pnpm test
 | `packages/kolorbot-web/src/do-skills.ts` | `do.mjs` 加载、命令注册、`<skill_id>_do` 工具 |
 | `packages/kolorbot-web/src/heartbeat.ts` | 持久化 50 分钟心跳调度、最近检查时间 |
 | `packages/kolorbot-web/src/topic-projects.ts` | 项目列表/记忆注入、项目增改工具、到期筛选 |
+| `packages/kolorbot-web/src/notification-tools.ts` | `send_notification` Markdown 通知工具 |
 | `packages/kolorbot-web/src/task-scheduler.ts` | 定时项目独立定时器、与心跳的优先级协调 |
 | `packages/kolorbot-memory/src/memory.ts` | AI.md 解析、时间戳话题记忆、注入块、设定命令 |
 | `packages/kolorbot-web/src/server.ts` | HTTP/SSE/API、AgentPool、RunBroker、静态资源、avatar |

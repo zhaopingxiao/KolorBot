@@ -77,6 +77,18 @@ export interface ListTopicTasksOptions {
   includeDone?: boolean;
 }
 
+/** Where a notification came from. */
+export type NotificationSource = 'chat' | 'heartbeat' | 'scheduled' | 'other';
+
+/** One Markdown notification shown on the Notifications page. */
+export interface NotificationRecord {
+  id: string;
+  title: string;
+  content: string;
+  source: NotificationSource;
+  createdAt: string;
+}
+
 export interface ConversationView {
   topics: Topic[];
   segments: Segment[];

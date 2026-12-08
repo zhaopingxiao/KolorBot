@@ -1255,3 +1255,38 @@ test('serves project topics, project detail, and manual project deletion', async
   const missing = await fetch(`${app.url}/api/projects/${scheduled.id}`, { method: 'DELETE' });
   assert.equal(missing.status, 404);
 });
+
+test('serves and clears markdown notifications', async (t) => {
+  const model = await startModel();
+  t.after(async () => model.close());
+  const { app } = await tempApp(t, model.url);
+  const first = app.store.store.addNotification({
+    title: '心跳完成',
+    content: '**3** 个项目已跟进',
+    source: 'heartbeat',
+  });
+  app.store.store.addNotification({
+    content: '- 定时早报已发送',
+    source: 'scheduled',
+  });
+
+  const list = await fetch(`${app.url}/api/notifications`);
+  assert.equal(list.status, 200);
+  const payload = (await list.json()) as {
+    notifications: Array<{ id: string; title: string; content: string; source: string }>;
+  };
+  assert.equal(payload.notifications.length, 2);
+  assert.equal(payload.notifications[0]?.source, 'scheduled');
+  assert.match(payload.notifications[0]?.content ?? '', /早报/);
+
+  const removed = await fetch(`${app.url}/api/notifications/${first.id}`, { method: 'DELETE' });
+  assert.equal(removed.status, 200);
+  assert.equal((await fetch(`${app.url}/api/notifications/${first.id}`, { method: 'DELETE' })).status, 404);
+
+  const cleared = await fetch(`${app.url}/api/notifications`, { method: 'DELETE' });
+  assert.equal(cleared.status, 200);
+  const empty = (await (await fetch(`${app.url}/api/notifications`)).json()) as {
+    notifications: unknown[];
+  };
+  assert.deepEqual(empty.notifications, []);
+});

@@ -24,6 +24,7 @@ import {
   formatTopicProjects,
   formatTopicProjectsForMemory,
 } from './topic-projects.js';
+import { createNotificationTools } from './notification-tools.js';
 import { ScheduledTaskScheduler } from './task-scheduler.js';
 import { DoSkills } from './do-skills.js';
 import {
@@ -125,6 +126,7 @@ const KOLOR_SYSTEM_PROMPT = [
   '',
   'The conversation is organized into topics. get-day-do, get-topic-do and get-topic-list are available for reading. write_topic is available; write_topic_note is only enabled during an explicit memory turn; in ordinary chat, do not write segment memory or topic main files.',
   'Projects belong to topics. project_schedule creates an AI-requested one-shot timed project (name, main content, local time); it has its own timer. project_update records verified results or changes. project_list reads every topic project. Follow-up/fixed projects are discovered only while organizing memory, not from ordinary chat.',
+  'send_notification writes a Markdown message to the user\'s Notifications page. Use it after finishing a heartbeat or scheduled project, or whenever the user asks to send a notification.',
   'Finish what you start: do not end a turn with a promise to do something later, and do not stop after a plan or a partial implementation. Keep calling tools and verifying until the task is actually done, then report briefly. Only stop early when you need information or permission from the user.',
 ].join('\n');
 
@@ -171,6 +173,7 @@ const STATIC_FILES = new Map<string, string>([
   ['/icons/models.svg', 'icons/models.svg'],
   ['/icons/memory.svg', 'icons/memory.svg'],
   ['/icons/setting.svg', 'icons/setting.svg'],
+  ['/icons/notice.svg', 'icons/notice.svg'],
 ]);
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -187,6 +190,7 @@ const CONTENT_TYPES: Record<string, string> = {
   'icons/models.svg': 'image/svg+xml',
   'icons/memory.svg': 'image/svg+xml',
   'icons/setting.svg': 'image/svg+xml',
+  'icons/notice.svg': 'image/svg+xml',
 };
 
 const AVATAR_TYPES: Record<string, string> = {
@@ -303,6 +307,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         canSchedule: true,
         onChanged: () => taskScheduler?.refresh(),
       }),
+      ...createNotificationTools(store.store, { source: 'chat' }),
     ],
     kolorFrame: {
       root: config.frameRoot,
@@ -368,6 +373,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       ...createProjectTools(store.store, {
         onChanged: () => taskScheduler?.refresh(),
       }),
+      ...createNotificationTools(store.store, { source: 'heartbeat' }),
     ],
     kolorFrame: {
       root: config.frameRoot,
@@ -392,6 +398,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       ...createProjectTools(store.store, {
         onChanged: () => taskScheduler?.refresh(),
       }),
+      ...createNotificationTools(store.store, { source: 'scheduled' }),
     ],
     kolorFrame: {
       root: config.frameRoot,
@@ -851,6 +858,26 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       store.store.deleteTopicTask(id);
       taskScheduler?.refresh();
       sendJson(response, 200, { deleted: true, project });
+      return;
+    }
+
+    if (pathname === '/api/notifications' && method === 'GET') {
+      sendJson(response, 200, { notifications: store.store.listNotifications() });
+      return;
+    }
+
+    if (pathname === '/api/notifications' && method === 'DELETE') {
+      const deleted = store.store.clearNotifications();
+      sendJson(response, 200, { deleted });
+      return;
+    }
+
+    const notificationDeleteMatch = /^\/api\/notifications\/([^/]+)$/.exec(pathname);
+    if (notificationDeleteMatch !== null && method === 'DELETE') {
+      const id = decodeURIComponent(notificationDeleteMatch[1] as string);
+      const deleted = store.store.deleteNotification(id);
+      if (!deleted) throw new HttpError(404, 'unknown notification');
+      sendJson(response, 200, { deleted: true });
       return;
     }
 
@@ -1977,6 +2004,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       '3. After verifying the result, call project_update to mark the project done. If it cannot proceed, mark it blocked with the concrete blocker and move to the next due project. For recurring follow-ups, set the next follow_up_at instead of marking done.',
       '4. Never create projects from a heartbeat; discovery happens while organizing memory. Do not invent work.',
       '5. If no follow-up project is due, reply "No heartbeat action."',
+      '6. Before finishing, call send_notification with a concise Markdown summary of what you followed or found (include the project names and next timing when relevant). This notification is the user-visible heartbeat result.',
       'Reply with a short summary of what you did.',
     ].join('\n');
   }
@@ -2046,6 +2074,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       '',
       'Execute only this project now. Do not start other projects, do not work on the heartbeat queue, and do not add unrelated work.',
       'Use tools and verify the result. Mark it done with project_update when it is actually complete; if it cannot proceed, mark it blocked with the concrete reason.',
+      'Before finishing, call send_notification with a concise Markdown summary of the result (project name, what was done, and any blocker).',
       'Reply with a short summary of what you did.',
     ].join('\n');
   }

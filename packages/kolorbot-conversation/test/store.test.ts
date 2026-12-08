@@ -211,3 +211,30 @@ test('stores scheduled tasks separately and deletes them', () => {
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
+
+test('stores notifications newest first and clears them', () => {
+  const { store, dir } = tempStore();
+  try {
+    const first = store.addNotification({
+      title: '心跳完成',
+      content: '**3** 个项目已跟进',
+      source: 'heartbeat',
+    });
+    const second = store.addNotification({
+      content: '- 定时早报已发送',
+      source: 'scheduled',
+    });
+    assert.equal(store.listNotifications().length, 2);
+    assert.equal(store.listNotifications()[0]?.id, second.id);
+    assert.equal(store.listNotifications()[1]?.source, 'heartbeat');
+    assert.equal(store.deleteNotification(first.id), true);
+    assert.equal(store.deleteNotification(first.id), false);
+    assert.equal(store.listNotifications().length, 1);
+    assert.throws(() => store.addNotification({ content: '   ' }), /content/);
+    assert.equal(store.clearNotifications(), 1);
+    assert.deepEqual(store.listNotifications(), []);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});

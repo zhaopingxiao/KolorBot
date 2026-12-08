@@ -19,7 +19,7 @@ const state = {
   queued: null,
   /** Optimistic user bubble shown while the topic is being classified. */
   pending: null,
-  /** Current page: chat | topics | skills | projects | models | agent. */
+  /** Current page: chat | topics | skills | projects | notifications | models | agent. */
   page: 'chat',
   topicSlug: null,
   topicDate: null,
@@ -392,6 +392,7 @@ const PAGES = {
   topics: { title: '历史', subtitle: '历史 / 全部日历' },
   skills: { title: '技能', subtitle: 'Agent 专属技能 / agent/skills' },
   projects: { title: '项目', subtitle: '心跳跟进 / 固定项目 / 定时项目' },
+  notifications: { title: '通知', subtitle: '心跳 / 定时项目 / 对话消息' },
   models: { title: '模型', subtitle: '厂商集成 / OpenAI v1 / 代码接入' },
   agent: { title: 'Agent', subtitle: '设定 / AI.md' },
 };
@@ -399,6 +400,7 @@ const PAGES = {
 function pageFromHash() {
   if (location.hash.startsWith('#/topics')) return 'topics';
   if (location.hash.startsWith('#/projects')) return 'projects';
+  if (location.hash.startsWith('#/notifications')) return 'notifications';
   const match = /^#\/(chat|skills|models|agent)$/.exec(location.hash);
   return match === null ? 'chat' : match[1];
 }
@@ -418,6 +420,8 @@ function showPage(name, syncHash = true) {
       if (location.hash !== '#/topics') location.hash = '#/topics';
     } else if (name === 'projects') {
       if (location.hash !== '#/projects') location.hash = '#/projects';
+    } else if (name === 'notifications') {
+      if (location.hash !== '#/notifications') location.hash = '#/notifications';
     } else if (pageFromHash() !== name) {
       location.hash = `#/${name}`;
     }
@@ -430,6 +434,10 @@ function showPage(name, syncHash = true) {
   }
   if (name === 'projects') {
     void routeProjects();
+    return;
+  }
+  if (name === 'notifications') {
+    void loadNotifications();
     return;
   }
   if (name === 'skills') {
@@ -804,6 +812,76 @@ function hhmm(iso) {
   if (Number.isNaN(date.getTime())) return '';
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
+/* ---------------- notifications ---------------- */
+
+const NOTICE_SOURCE_LABELS = {
+  heartbeat: '心跳',
+  scheduled: '定时项目',
+  chat: '对话',
+  other: '其他',
+};
+
+function formatNoticeTime(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+async function loadNotifications() {
+  const list = $('#notice-list');
+  if (list === null) return;
+  let data;
+  try {
+    data = await api('/api/notifications');
+  } catch (error) {
+    toast(error.message, 'error');
+    return;
+  }
+  const notices = data?.notifications ?? [];
+  $('#notice-count').textContent = `${notices.length} 条通知`;
+  list.innerHTML = '';
+  if (notices.length === 0) {
+    list.appendChild(el('p', 'topic-empty', '还没有通知。心跳、定时项目或对话发送的通知会显示在这里。'));
+    return;
+  }
+  for (const notice of notices) list.appendChild(renderNotice(notice));
+}
+
+function renderNotice(notice) {
+  const card = el('article', 'notice-card');
+  const head = el('div', 'notice-head');
+  head.appendChild(
+    el(
+      'span',
+      `notice-source notice-source-${notice.source}`,
+      NOTICE_SOURCE_LABELS[notice.source] ?? '通知',
+    ),
+  );
+  head.appendChild(el('span', 'notice-time', formatNoticeTime(notice.createdAt)));
+  const remove = el('button', 'text-button danger notice-remove', '删除');
+  remove.type = 'button';
+  remove.addEventListener('click', async () => {
+    try {
+      await api(`/api/notifications/${encodeURIComponent(notice.id)}`, { method: 'DELETE' });
+      await loadNotifications();
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+  });
+  head.appendChild(remove);
+  card.appendChild(head);
+  if (notice.title) card.appendChild(el('h2', 'notice-title', notice.title));
+  const body = el('div', 'assistant-message notice-body');
+  body.innerHTML = renderMarkdown(notice.content);
+  card.appendChild(body);
+  return card;
+}
+
 /* ---------------- messages ---------------- */
 
 function topicDivider(name) {
@@ -2463,6 +2541,17 @@ function wire() {
   });
   $('#project-back').addEventListener('click', () => {
     location.hash = '#/projects';
+  });
+  $('#notice-refresh').addEventListener('click', () => void loadNotifications());
+  $('#notice-clear').addEventListener('click', async () => {
+    if (!window.confirm('清空所有通知？')) return;
+    try {
+      await api('/api/notifications', { method: 'DELETE' });
+      await loadNotifications();
+      toast('通知已清空');
+    } catch (error) {
+      toast(error.message, 'error');
+    }
   });
   for (const tab of document.querySelectorAll('[data-topic-tab]')) {
     tab.addEventListener('click', () => setTopicTab(tab.dataset.topicTab));

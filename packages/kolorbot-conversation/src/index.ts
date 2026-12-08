@@ -4,6 +4,8 @@ export type {
   ConversationStoreOptions,
   ConversationView,
   ListTopicTasksOptions,
+  NotificationRecord,
+  NotificationSource,
   Segment,
   StoredMessage,
   Topic,
