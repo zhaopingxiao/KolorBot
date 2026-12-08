@@ -18,13 +18,21 @@ import { AgentPool } from './agent-pool.js';
 import { resolveWebConfig, type WebConfig, type WebConfigOverrides } from './config.js';
 import { IdleDiary } from './diary-idle.js';
 import { HeartbeatScheduler } from './heartbeat.js';
-import {
-  createProjectTools,
+import { createProjectTools,
   formatDueFollowupProjects,
   formatTopicProjects,
   formatTopicProjectsForMemory,
 } from './topic-projects.js';
 import { createNotificationTools } from './notification-tools.js';
+import {
+  buildLongContext,
+  buildRoundSummaryPrompt,
+  compressOldRounds,
+  localDayKey,
+  newTurnMessages,
+  splitRounds,
+} from './long-context.js';
+import { createSearchTool } from './search-tool.js';
 import { ScheduledTaskScheduler } from './task-scheduler.js';
 import { DoSkills } from './do-skills.js';
 import {
@@ -119,16 +127,17 @@ function topicMemoryDates(
 const DEFAULT_DIARY_IDLE_MS = 10 * 60 * 1000;
 
 /**
- * System prompt: the generic agent-loop prompt plus the topic diary tools.
+ * System prompt for the experimental long-conversation mode.
  */
 const KOLOR_SYSTEM_PROMPT = [
   DEFAULT_SYSTEM_PROMPT,
   '',
-  'The conversation is organized into topics. get-day-do, get-topic-do and get-topic-list are available for reading. write_topic is available; write_topic_note is only enabled during an explicit memory turn; in ordinary chat, do not write segment memory or topic main files.',
-  'Projects belong to topics. project_schedule creates an AI-requested one-shot timed project (name, main content, local time); it has its own timer. project_update records verified results or changes. project_list reads every topic project. Follow-up/fixed projects are discovered only while organizing memory, not from ordinary chat.',
-  'send_notification writes a Markdown message to the user\'s Notifications page. Use it after finishing a heartbeat or scheduled project, or whenever the user asks to send a notification.',
+  'This is one long conversation. There are no topics, segments, diaries, projects, heartbeat queues or scheduled projects. Earlier rounds may only exist as compressed summaries.',
+  'The context begins with the AI persona and compressed summaries, followed by the latest full rounds. If you do not remember something, call search-do({ query }) to search all stored round summaries.',
+  'send_notification writes a Markdown message to the Notifications page when the user asks for a notification.',
   'Finish what you start: do not end a turn with a promise to do something later, and do not stop after a plan or a partial implementation. Keep calling tools and verifying until the task is actually done, then report briefly. Only stop early when you need information or permission from the user.',
 ].join('\n');
+
 
 export interface KolorWebOptions extends WebConfigOverrides {
   /** Inject the single conversation (tests); defaults to the configured database path. */
@@ -295,18 +304,8 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
   const pool = new AgentPool({
     systemPrompt: KOLOR_SYSTEM_PROMPT,
     toolsForSession: () => [
-      ...createDiaryTools({
-        store: store.store,
-        workspace: config.agentRoot,
-        currentTopicSlug: () => toolsTopicOverride ?? store.current().topic.slug,
-        currentSegmentId: () => store.current().segment.id,
-        writeEnabled: () => diaryWriteAllowed,
-      }),
       ...doSkills.tools(),
-      ...createProjectTools(store.store, {
-        canSchedule: true,
-        onChanged: () => taskScheduler?.refresh(),
-      }),
+      ...createSearchTool(store.store),
       ...createNotificationTools(store.store, { source: 'chat' }),
     ],
     kolorFrame: {
@@ -315,6 +314,13 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       extraSkillRoots: [],
       background: backgroundTasks,
     },
+    ...(options.logger === undefined ? {} : { logger: options.logger }),
+  });
+
+  /** Isolated one-shot summarizer for completed rounds. */
+  const summaryPool = new AgentPool({
+    systemPrompt:
+      'You summarize one completed conversation round. Reply only with the requested concise Chinese summary. Do not use tools.',
     ...(options.logger === undefined ? {} : { logger: options.logger }),
   });
 
@@ -497,6 +503,14 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     query: URLSearchParams,
   ): Promise<void> {
     const method = request.method ?? 'GET';
+
+    // Experimental long-conversation mode: topic, diary, project and
+    // heartbeat APIs are not part of this build.
+    if (
+      /^\/api\/(topics|diary|calendar|days|heartbeat|projects|scheduled)(\/|$)/.test(pathname)
+    ) {
+      throw new HttpError(404, 'not available in long-conversation mode');
+    }
 
     if (pathname === '/api/config' && method === 'GET') {
       const active = providers.activeView(defaults());
@@ -791,6 +805,11 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         scheduledNextAt: taskScheduler?.nextAt() ?? null,
         projects: store.store.listTopicTasks(),
       });
+      return;
+    }
+
+    if (pathname === '/api/tasks' && method === 'GET') {
+      sendJson(response, 200, { summaries: store.store.listRoundSummaries() });
       return;
     }
 
@@ -1228,18 +1247,12 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     }
 
     const session = store.require(store.id);
-    diaryIdle.cancel(session.id);
-
     await pool.ensureSignature();
 
-    // `/update-daily-memory`, `/self-md-update` and `/self-md-tell` become
-    // task messages; diary writes go through the dedicated tools.
+    // `/self-md-update` and `/self-md-tell` become task messages.
     const selfInfo = selfTellInfo(text);
-    const diaryTurn = isDiaryCommand(text);
     let outgoing = text;
-    if (diaryTurn) {
-      outgoing = buildTopicDiaryMessage(new Date(), []);
-    } else if (isSelfUpdateCommand(text)) {
+    if (isSelfUpdateCommand(text)) {
       outgoing = buildSelfUpdateMessage();
     } else if (selfInfo !== undefined) {
       if (selfInfo === '') {
@@ -1249,70 +1262,12 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     }
     const commandTurn = outgoing !== text;
 
-    // Every ordinary message is routed into a topic before the turn starts.
-    const current = store.current();
-    let topic = current.topic;
-    let segment = current.segment;
-    let previousSegment: typeof current.segment | undefined;
-    let switched = false;
-    const segmentCount = store.store.segmentMessages(segment.id).length;
-    const dayChanged =
-      !commandTurn &&
-      segmentCount > 0 &&
-      diaryDateKey(new Date(segment.startedAt)) !== diaryDateKey(new Date());
-
-    if (!commandTurn) {
-      // A clear imperative task must not inherit a broad workflow topic just
-      // because the previous assistant answer was long. Hide that context
-      // from the classifier so it chooses "new"/"switch" from the message.
-      const freshTask = looksLikeNewTask(text);
-      const decision = await classifyTopic({
-        target,
-        topics: store.store.listTopics(),
-        currentTopic: freshTask || segmentCount === 0 ? '(none)' : topic.name,
-        recent: freshTask ? [] : store.store.lastTextMessages(segment.id, 4),
-        text,
-        ...(options.logger === undefined ? {} : { logger: options.logger }),
-      });
-      const next = resolveTopicDecision(decision, current.topic.slug);
-      if (next !== undefined) {
-        const empty = store.store.segmentMessages(segment.id).length === 0;
-        if (empty) {
-          // The adapter creates a placeholder default segment on first load;
-          // retitle it instead of leaving an empty extra segment behind.
-          store.store.retopicSegment(segment.id, next.slug);
-          store.store.deleteTopicIfUnused(topic.slug);
-          topic = next;
-          segment = store.store.segment(segment.id) as typeof segment;
-        } else {
-          previousSegment = segment;
-          topic = next;
-          segment = store.store.startSegment(topic.slug, personaSignature(memory.self().content));
-        }
-        switched = true;
-        await pool.disposeSession(session.id);
-      } else if (dayChanged) {
-        // Same topic, but the first message of a new local day: close the old
-        // segment so the previous day can be organized independently.
-        previousSegment = segment;
-        segment = store.store.startSegment(topic.slug, personaSignature(memory.self().content));
-        await pool.disposeSession(session.id);
-      }
-    }
-
     if (runs.isRunning(session.id)) {
       throw new HttpError(409, 'the conversation already has a running turn');
     }
 
-    const prepared = buildTopicMessage({
-      topic,
-      segment,
-      previousSegment,
-      text: outgoing,
-    });
+    const context = buildLongContext(store.store, memory.self().content);
 
-    // The turn lives in the broker, not in this request: attaching the SSE
-    // response is the only thing this handler does with the connection.
     const run = ((): Run => {
       try {
         return runs.begin({ sessionId: session.id, kind: 'chat', prompt: outgoing });
@@ -1320,42 +1275,16 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         throw new HttpError(409, 'the conversation already has a running turn');
       }
     })();
-    if (switched) {
-      runs.publish(run, {
-        type: 'topic/switch',
-        topic: { slug: topic.slug, name: topic.name },
-        segmentId: segment.id,
-      });
-    }
-    if (previousSegment !== undefined) {
-      // The old topic is closed. Hand its transcript to the isolated diary
-      // agent now, without waiting for the idle timer or reusing this agent.
-      void enqueueDiary(
-        previousSegment.topicSlug,
-        [previousSegment],
-        diaryDateKey(new Date(previousSegment.startedAt)),
-      );
-    }
-    if (diaryTurn) diaryWriteAllowed = true;
     try {
       attachRunSse(response, session.id, 0);
       await driveTurn(run, {
         target,
-        context: store.store.segmentMessages(segment.id),
-        message: prepared,
+        context,
+        message: outgoing,
         autoNext: autoNext && !commandTurn,
       });
     } catch (error) {
-      // A broken socket must still close the run, or the conversation stays busy.
       if (runs.isRunning(session.id)) runs.finish(run, 'error', error);
-    } finally {
-      if (diaryTurn) diaryWriteAllowed = false;
-      // Only a user turn restarts the quiet period.
-      diaryIdle.noteTurnFinished(session.id);
-      if (!diaryTurn) {
-        heartbeatScheduler?.noteActivity();
-        enqueuePendingSegments(segment.id);
-      }
     }
   }
 
@@ -1695,6 +1624,36 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     void sendSyntheticUserMessage('Next.', false);
   }
 
+  /**
+   * Summarize one completed round, then compress the oldest summaries once
+   * more than MAX_FULL_ROUNDS rounds exist. Runs after the user-visible turn.
+   */
+  async function summarizeCompletedRound(
+    roundIndex: number,
+    messages: AgentMessage[],
+  ): Promise<void> {
+    const target = activeTarget();
+    if (target === undefined) return;
+    const agentId = `summary-${roundIndex}-${randomUUID()}`;
+    try {
+      await summaryPool.ensureSignature();
+      const agent = await summaryPool.get(agentId, [], target);
+      const result = await agent.run(buildRoundSummaryPrompt(roundIndex, messages));
+      const summary = result.text.trim();
+      if (summary === '') return;
+      store.store.upsertRoundSummary({
+        roundIndex,
+        dayKey: localDayKey(new Date()),
+        summary,
+      });
+      compressOldRounds(store.store);
+    } catch (error) {
+      options.logger?.(`round summary ${roundIndex} failed`, error);
+    } finally {
+      await summaryPool.disposeSession(agentId);
+    }
+  }
+
   async function driveTurn(
     run: Run,
     input: {
@@ -1742,7 +1701,12 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       if (agent !== undefined && !discarded && input.persist !== false) {
         try {
           const context = agent.exportContext();
-          const updated = store.replaceContext(sessionId, context);
+          const delta = newTurnMessages(context, input.context);
+          if (delta.length > 0) {
+            const segment = store.current().segment;
+            store.store.appendMessages(segment.id, delta);
+          }
+          const updated = store.require(sessionId);
           savedContext = context;
           runs.publish(run, {
             type: 'session/saved',
@@ -1755,6 +1719,10 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
               preview: updated.preview,
             },
           });
+          if (!cancelled && delta.length > 0) {
+            const roundIndex = splitRounds(store.store.listMessages()).length;
+            await summarizeCompletedRound(roundIndex, delta);
+          }
         } catch (error) {
           failure ??= error;
           runs.publish(run, { type: 'web/error', message: describeError(error) });
@@ -2291,14 +2259,14 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     ...(options.logger === undefined ? {} : { logger: options.logger }),
   });
   heartbeatScheduler = heartbeat;
-  heartbeat.start();
+  // Experimental long-conversation mode: heartbeat and scheduled projects are disabled.
 
   taskScheduler = new ScheduledTaskScheduler({
     store: store.store,
     run: runScheduledTask,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
   });
-  taskScheduler.start();
+  // Deliberately not started; project/scheduled features are disabled.
 
   return {
     server,
@@ -2322,6 +2290,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       await diaryPool.close();
       await heartbeatPool.close();
       await scheduledPool.close();
+      await summaryPool.close();
       await pool.close();
       await new Promise<void>((resolve) => {
         server.closeAllConnections();

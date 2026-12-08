@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { ConversationStore } from 'kolorbot-conversation';
+import { buildLongContext, compressOldRounds, localDayKey, splitRounds } from '../src/long-context.js';
+
+test('keeps the persona and last ten rounds with compressed summaries on top', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kolorbot-long-context-'));
+  const store = new ConversationStore({ path: join(dir, 'conversation.db') });
+  try {
+    const topic = store.ensureTopic('Conversation', 'conversation');
+    const segment = store.startSegment(topic.slug);
+    for (let index = 1; index <= 11; index += 1) {
+      store.appendMessages(segment.id, [
+        { role: 'user', content: `request ${index}` },
+        { role: 'assistant', content: `answer ${index}`, toolCalls: [] },
+      ]);
+      store.upsertRoundSummary({
+        roundIndex: index,
+        dayKey: localDayKey(new Date()),
+        summary: `summary ${index}`,
+      });
+    }
+    assert.deepEqual(compressOldRounds(store), [1]);
+    const context = buildLongContext(store, 'AI persona');
+    assert.equal(context[0]?.role, 'user');
+    assert.match(String(context[0]?.content), /AI persona/);
+    assert.match(String(context[0]?.content), /summary 1/);
+    assert.equal(splitRounds(store.listMessages()).length, 11);
+    const text = context.map((message) => String(message.content)).join('\n');
+    const lines = text.split('\n');
+    assert.equal(lines.includes('request 1'), false);
+    assert.equal(lines.includes('request 2'), true);
+    assert.equal(lines.includes('request 11'), true);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
+test('on a new day starts from yesterday rounds and yesterday compressed summaries', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kolorbot-long-day-'));
+  const path = join(dir, 'conversation.db');
+  const store = new ConversationStore({ path });
+  try {
+    const now = new Date();
+    const yesterday = new Date(now);
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yesterdayKey = localDayKey(yesterday);
+    const topic = store.ensureTopic('Conversation', 'conversation');
+    const segment = store.startSegment(topic.slug);
+    for (let index = 1; index <= 15; index += 1) {
+      store.appendMessages(segment.id, [
+        { role: 'user', content: `old request ${index}` },
+        { role: 'assistant', content: `old answer ${index}`, toolCalls: [] },
+      ]);
+      store.upsertRoundSummary({
+        roundIndex: index,
+        dayKey: yesterdayKey,
+        summary: `old summary ${index}`,
+      });
+      store.markRoundCompressed(index);
+    }
+    const db = new DatabaseSync(path);
+    try {
+      db.prepare('UPDATE messages SET created_at = ?').run(yesterday.toISOString());
+    } finally {
+      db.close();
+    }
+    const context = buildLongContext(store, 'AI persona', now);
+    const lines = context.map((message) => String(message.content)).join('\n').split('\n');
+    assert.equal(lines.includes('old request 5'), false);
+    assert.equal(lines.includes('old request 6'), true);
+    assert.equal(lines.includes('old request 15'), true);
+    assert.match(context[0]?.content as string, /old summary 1/);
+    assert.match(context[0]?.content as string, /old summary 15/);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});

@@ -89,6 +89,16 @@ export interface NotificationRecord {
   createdAt: string;
 }
 
+/** One completed round's summary. */
+export interface RoundSummary {
+  roundIndex: number;
+  dayKey: string;
+  summary: string;
+  createdAt: string;
+  /** Set when the full round has been removed from the model context. */
+  compressedAt?: string;
+}
+
 export interface ConversationView {
   topics: Topic[];
   segments: Segment[];

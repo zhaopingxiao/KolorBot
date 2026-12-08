@@ -10,6 +10,7 @@ import type {
   ListTopicTasksOptions,
   NotificationRecord,
   NotificationSource,
+  RoundSummary,
   Segment,
   StoredMessage,
   Topic,
@@ -65,6 +66,14 @@ interface NotificationRow {
   content: string;
   source: string;
   created_at: string;
+}
+
+interface RoundSummaryRow {
+  round_index: number;
+  day_key: string;
+  summary: string;
+  created_at: string;
+  compressed_at: string | null;
 }
 
 const MAX_TOPIC_NAME = 80;
@@ -167,6 +176,14 @@ export class ConversationStore {
         created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at);
+      CREATE TABLE IF NOT EXISTS round_summaries (
+        round_index INTEGER PRIMARY KEY,
+        day_key TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        compressed_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_round_summaries_day ON round_summaries(day_key, round_index);
       CREATE TABLE IF NOT EXISTS conversation_meta (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
@@ -453,7 +470,10 @@ export class ConversationStore {
 
   /** Clear every message/segment, keeping topics and their markdown files. */
   clearMessages(): void {
-    this.#db.exec('DELETE FROM messages; DELETE FROM segments;');
+    this.#db.exec('DELETE FROM messages; DELETE FROM segments; DELETE FROM round_summaries;');
+    this.#db
+      .prepare("DELETE FROM conversation_meta WHERE key IN ('longContextDay', 'longContextStartRound')")
+      .run();
   }
 
   // ---------- topic tasks ----------
@@ -625,6 +645,74 @@ export class ConversationStore {
     return Number(result.changes);
   }
 
+  upsertRoundSummary(input: {
+    roundIndex: number;
+    dayKey: string;
+    summary: string;
+  }): RoundSummary {
+    const roundIndex = Math.trunc(input.roundIndex);
+    const dayKey = input.dayKey.trim();
+    const summary = input.summary.trim();
+    if (!Number.isInteger(roundIndex) || roundIndex < 1) {
+      throw new KolorStateError('roundIndex must be a positive integer');
+    }
+    if (dayKey === '') throw new KolorStateError('dayKey must not be empty');
+    if (summary === '') throw new KolorStateError('summary must not be empty');
+    const now = new Date().toISOString();
+    this.#db
+      .prepare(
+        `INSERT INTO round_summaries (round_index, day_key, summary, created_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(round_index) DO UPDATE SET
+           day_key = excluded.day_key,
+           summary = excluded.summary,
+           created_at = excluded.created_at`,
+      )
+      .run(roundIndex, dayKey, summary, now);
+    return this.roundSummary(roundIndex) as RoundSummary;
+  }
+
+  roundSummary(roundIndex: number): RoundSummary | undefined {
+    const row = this.#db
+      .prepare('SELECT * FROM round_summaries WHERE round_index = ?')
+      .get(roundIndex) as unknown as RoundSummaryRow | undefined;
+    return row === undefined ? undefined : toRoundSummary(row);
+  }
+
+  listRoundSummaries(): RoundSummary[] {
+    const rows = this.#db
+      .prepare('SELECT * FROM round_summaries ORDER BY round_index ASC')
+      .all() as unknown as RoundSummaryRow[];
+    return rows.map(toRoundSummary);
+  }
+
+  markRoundCompressed(roundIndex: number, at: Date = new Date()): void {
+    this.#db
+      .prepare(
+        'UPDATE round_summaries SET compressed_at = ? WHERE round_index = ? AND compressed_at IS NULL',
+      )
+      .run(at.toISOString(), roundIndex);
+  }
+
+  searchRoundSummaries(query: string, limit = 200): RoundSummary[] {
+    const text = query.trim();
+    if (text === '') return [];
+    const count = Math.max(1, Math.min(500, Math.trunc(limit)));
+    const rows = this.#db
+      .prepare(
+        `SELECT * FROM round_summaries
+         WHERE summary LIKE ? COLLATE NOCASE
+         ORDER BY round_index DESC
+         LIMIT ?`,
+      )
+      .all(`%${text}%`, count) as unknown as RoundSummaryRow[];
+    return rows.map(toRoundSummary);
+  }
+
+  clearRoundSummaries(): void {
+    this.#db.exec('DELETE FROM round_summaries');
+  }
+
   meta(key: string): string | undefined {
     const row = this.#db
       .prepare('SELECT value FROM conversation_meta WHERE key = ?')
@@ -736,6 +824,16 @@ function toMessage(row: MessageRow): StoredMessage {
     role: row.role as AgentMessage['role'],
     message: JSON.parse(row.data_json) as AgentMessage,
     createdAt: row.created_at,
+  };
+}
+
+function toRoundSummary(row: RoundSummaryRow): RoundSummary {
+  return {
+    roundIndex: Number(row.round_index),
+    dayKey: row.day_key,
+    summary: row.summary,
+    createdAt: row.created_at,
+    ...(row.compressed_at === null ? {} : { compressedAt: row.compressed_at }),
   };
 }
 

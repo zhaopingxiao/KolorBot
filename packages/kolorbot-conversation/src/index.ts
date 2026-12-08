@@ -6,6 +6,7 @@ export type {
   ListTopicTasksOptions,
   NotificationRecord,
   NotificationSource,
+  RoundSummary,
   Segment,
   StoredMessage,
   Topic,

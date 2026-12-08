@@ -212,6 +212,25 @@ test('stores scheduled tasks separately and deletes them', () => {
   }
 });
 
+test('stores and searches round summaries', () => {
+  const { store, dir } = tempStore();
+  try {
+    store.upsertRoundSummary({ roundIndex: 1, dayKey: '2026-12-08', summary: '制作了自我介绍视频' });
+    store.upsertRoundSummary({ roundIndex: 2, dayKey: '2026-12-08', summary: '检查了 Remotion 依赖' });
+    assert.equal(store.listRoundSummaries().length, 2);
+    assert.equal(store.searchRoundSummaries('自我介绍')[0]?.roundIndex, 1);
+    assert.equal(store.searchRoundSummaries('remotion')[0]?.roundIndex, 2);
+    assert.deepEqual(store.searchRoundSummaries('没有'), []);
+    store.markRoundCompressed(1);
+    assert.equal(store.roundSummary(1)?.compressedAt === undefined, false);
+    store.clearRoundSummaries();
+    assert.deepEqual(store.listRoundSummaries(), []);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
 test('stores notifications newest first and clears them', () => {
   const { store, dir } = tempStore();
   try {

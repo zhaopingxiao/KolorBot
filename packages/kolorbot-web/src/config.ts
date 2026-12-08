@@ -92,7 +92,7 @@ export function resolveWebConfig(
         ? overrides.apiKey
         : (nonEmpty(env.KOLOR_API_KEY) ?? nonEmpty(env.DEEPSEEK_API_KEY) ?? ''),
     conversationDbPath:
-      nonEmpty(env.KOLOR_CONVERSATION_DB) ?? join(agentRoot, 'conversation.db'),
+      nonEmpty(env.KOLOR_CONVERSATION_DB) ?? join(agentRoot, 'conversation-long.db'),
   };
 }
 

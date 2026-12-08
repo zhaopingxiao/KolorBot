@@ -423,13 +423,16 @@ test('chats with the selected provider model instead of the environment default'
   assert.equal(ready?.model.id, 'mock-b');
   assert.equal(ready?.model.label, 'Mock · mock-b');
 
-  const chatCall = provider.chatCalls.at(-1);
+  const chatCall = provider.chatCalls.find((entry) =>
+    entry.messages.some((message) => message.content === 'hello provider'),
+  );
   assert.ok(chatCall);
   assert.equal(chatCall?.model, 'mock-b');
-  const lastMessage = chatCall?.messages.at(-1);
-  assert.equal(lastMessage?.content, 'hello provider');
+  const userMessage = chatCall?.messages.find((message) => message.content === 'hello provider');
+  assert.equal(userMessage?.content, 'hello provider');
   assert.ok(events.some((event) => event.type === 'text/delta'));
   assert.equal(events.at(-1)?.type, 'session/saved');
+  assert.equal(app.store.store.listRoundSummaries().length, 1);
 });
 
 test('refuses to chat when no provider or environment key is configured', async (t) => {

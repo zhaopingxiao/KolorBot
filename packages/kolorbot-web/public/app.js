@@ -389,17 +389,15 @@ function newChat() {
 
 const PAGES = {
   chat: { title: '对话', subtitle: '' },
-  topics: { title: '历史', subtitle: '历史 / 全部日历' },
   skills: { title: '技能', subtitle: 'Agent 专属技能 / agent/skills' },
-  projects: { title: '项目', subtitle: '心跳跟进 / 固定项目 / 定时项目' },
-  notifications: { title: '通知', subtitle: '心跳 / 定时项目 / 对话消息' },
+  tasks: { title: '任务', subtitle: '轮次概括 / 压缩概括' },
+  notifications: { title: '通知', subtitle: '对话消息' },
   models: { title: '模型', subtitle: '厂商集成 / OpenAI v1 / 代码接入' },
   agent: { title: 'Agent', subtitle: '设定 / AI.md' },
 };
 
 function pageFromHash() {
-  if (location.hash.startsWith('#/topics')) return 'topics';
-  if (location.hash.startsWith('#/projects')) return 'projects';
+  if (location.hash.startsWith('#/tasks')) return 'tasks';
   if (location.hash.startsWith('#/notifications')) return 'notifications';
   const match = /^#\/(chat|skills|models|agent)$/.exec(location.hash);
   return match === null ? 'chat' : match[1];
@@ -416,10 +414,8 @@ function showPage(name, syncHash = true) {
     item.classList.toggle('active', item.dataset.page === name);
   }
   if (syncHash) {
-    if (name === 'topics') {
-      if (location.hash !== '#/topics') location.hash = '#/topics';
-    } else if (name === 'projects') {
-      if (location.hash !== '#/projects') location.hash = '#/projects';
+    if (name === 'tasks') {
+      if (location.hash !== '#/tasks') location.hash = '#/tasks';
     } else if (name === 'notifications') {
       if (location.hash !== '#/notifications') location.hash = '#/notifications';
     } else if (pageFromHash() !== name) {
@@ -428,12 +424,8 @@ function showPage(name, syncHash = true) {
   }
   closeDrawers();
   renderHeader();
-  if (name === 'topics') {
-    if (!syncHash || location.hash === '#/topics') void routeTopics();
-    return;
-  }
-  if (name === 'projects') {
-    void routeProjects();
+  if (name === 'tasks') {
+    void loadTaskSummaries();
     return;
   }
   if (name === 'notifications') {
@@ -455,10 +447,8 @@ function showPage(name, syncHash = true) {
 
 function renderHeader() {
   const session = state.session;
-  const topic = state.currentTopic;
   const page = PAGES[state.page] ?? PAGES.chat;
-  $('#session-title').textContent =
-    state.page === 'chat' ? (topic?.name ?? '对话') : page.title;
+  $('#session-title').textContent = state.page === 'chat' ? '对话' : page.title;
   $('#session-meta').textContent =
     state.page === 'chat'
       ? session
@@ -812,6 +802,37 @@ function hhmm(iso) {
   if (Number.isNaN(date.getTime())) return '';
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
+/* ---------------- task summaries ---------------- */
+
+async function loadTaskSummaries() {
+  const list = $('#task-summary-list');
+  if (list === null) return;
+  let data;
+  try {
+    data = await api('/api/tasks');
+  } catch (error) {
+    toast(error.message, 'error');
+    return;
+  }
+  const summaries = data?.summaries ?? [];
+  list.innerHTML = '';
+  if (summaries.length === 0) {
+    list.appendChild(el('p', 'topic-empty', '还没有轮次概括。每轮对话结束后会自动生成。'));
+    return;
+  }
+  for (const summary of [...summaries].reverse()) {
+    const card = el('article', 'notice-card task-summary-card');
+    const head = el('div', 'notice-head');
+    head.appendChild(el('span', 'notice-source', `第 ${summary.roundIndex} 轮`));
+    head.appendChild(el('span', 'notice-time', summary.dayKey));
+    if (summary.compressedAt) head.appendChild(el('span', 'task-kind', '压缩概括'));
+    card.appendChild(head);
+    const body = el('div', 'task-detail', summary.summary);
+    card.appendChild(body);
+    list.appendChild(card);
+  }
+}
+
 /* ---------------- notifications ---------------- */
 
 const NOTICE_SOURCE_LABELS = {
@@ -900,12 +921,8 @@ function renderMessages(forceBottom = false, note = null) {
   container.innerHTML = '';
   const view = state.conversation;
   if (view === null) return;
-  const today = localDateKey(new Date());
-  const todayMessages = (view.messages ?? []).filter((entry) => {
-    const at = entry.createdAt === undefined ? null : new Date(entry.createdAt);
-    return at !== null && !Number.isNaN(at.getTime()) && localDateKey(at) === today;
-  });
-  if (todayMessages.length === 0) {
+  const messages = view.messages ?? [];
+  if (messages.length === 0) {
     const empty = el('div', 'chat-empty');
     empty.appendChild(el('h2', 'chat-empty-title', '今天有什么可以帮到你？'));
     empty.appendChild(el('p', 'chat-empty-sub', '直接说说你在做什么，或者想改什么。'));
@@ -913,58 +930,38 @@ function renderMessages(forceBottom = false, note = null) {
     return;
   }
 
-  const topicNames = new Map(view.topics.map((topic) => [topic.slug, topic.name]));
-  const segmentTopic = new Map(view.segments.map((segment) => [segment.id, segment.topicSlug]));
-  let renderedSegments = 0;
-
-  for (const segment of view.segments) {
-    const stored = todayMessages.filter((message) => message.segmentId === segment.id);
-    if (stored.length === 0) continue;
-    if (renderedSegments > 0) {
-      container.appendChild(topicDivider(topicNames.get(segmentTopic.get(segment.id)) ?? '话题'));
-    }
-    renderedSegments += 1;
-
-    const toolResults = new Map();
-    for (const entry of stored) {
-      if (entry.message.role === 'tool') toolResults.set(entry.message.toolCallId, entry.message);
-    }
-
-    let turn = null;
-    for (const entry of stored) {
-      const message = entry.message;
-      if (message.role === 'user') {
-        turn = el('div', 'turn');
-        const text = stripEnvelopes(message.content ?? '');
-        if (text !== '') turn.appendChild(el('div', 'user-message', text));
-        container.appendChild(turn);
-        continue;
-      }
-      if (message.role !== 'assistant') continue;
-
-      const text = message.content ?? '';
-      const calls = message.toolCalls ?? [];
-      if (text.trim() === '' && calls.length === 0) continue;
-      if (turn === null) {
-        turn = el('div', 'turn');
-        container.appendChild(turn);
-      }
-      if (text.trim() !== '') {
-        const body = el('div', 'assistant-message');
-        body.innerHTML = renderMarkdown(text);
-        turn.appendChild(body);
-      }
-      for (const call of calls) {
-        appendToolCard(turn, call, toolResults.get(call.id));
-      }
-    }
+  const toolResults = new Map();
+  for (const entry of messages) {
+    if (entry.message.role === 'tool') toolResults.set(entry.message.toolCallId, entry.message);
   }
 
-  if (renderedSegments === 0) {
-    const empty = el('div', 'chat-empty');
-    empty.appendChild(el('h2', 'chat-empty-title', '今天有什么可以帮到你？'));
-    empty.appendChild(el('p', 'chat-empty-sub', '直接说说你在做什么，或者想改什么。'));
-    container.appendChild(empty);
+  let turn = null;
+  for (const entry of messages) {
+    const message = entry.message;
+    if (message.role === 'user') {
+      turn = el('div', 'turn');
+      const text = stripEnvelopes(message.content ?? '');
+      if (text !== '') turn.appendChild(el('div', 'user-message', text));
+      container.appendChild(turn);
+      continue;
+    }
+    if (message.role !== 'assistant') continue;
+
+    const text = message.content ?? '';
+    const calls = message.toolCalls ?? [];
+    if (text.trim() === '' && calls.length === 0) continue;
+    if (turn === null) {
+      turn = el('div', 'turn');
+      container.appendChild(turn);
+    }
+    if (text.trim() !== '') {
+      const body = el('div', 'assistant-message');
+      body.innerHTML = renderMarkdown(text);
+      turn.appendChild(body);
+    }
+    for (const call of calls) {
+      appendToolCard(turn, call, toolResults.get(call.id));
+    }
   }
 
   if (note !== null) {
@@ -1534,7 +1531,6 @@ async function attachLive(sessionId) {
 const COMMAND_COMPLETIONS = [
   { value: '/self-md-update', description: '按当前对话更新设定' },
   { value: '/self-md-tell', description: '按后面的内容更新设定' },
-  { value: '/update-daily-memory', description: '立即整理一次记忆' },
 ];
 
 function hideCommandMenu() {
@@ -1586,19 +1582,6 @@ async function sendMessage() {
   const input = $('#input');
   const text = input.value.trim();
   if (text === '') return;
-
-  if (text === '/update-daily-memory') {
-    input.value = '';
-    input.style.height = 'auto';
-    hideCommandMenu();
-    try {
-      const result = await api('/api/diary/organize', { method: 'POST' });
-      toast(result?.started ? '记忆整理已交给独立记忆 Agent' : '没有需要整理的对话片段');
-    } catch (error) {
-      toast(error.message, 'error');
-    }
-    return;
-  }
 
   // A turn is already running: queue this text instead of leaving it in the
   // box (pressing Enter again would accumulate the old text into the next send).
@@ -2536,12 +2519,6 @@ function wire() {
       openAgentPage();
     }
   });
-  $('#topic-day-back').addEventListener('click', () => {
-    location.hash = '#/topics';
-  });
-  $('#project-back').addEventListener('click', () => {
-    location.hash = '#/projects';
-  });
   $('#notice-refresh').addEventListener('click', () => void loadNotifications());
   $('#notice-clear').addEventListener('click', async () => {
     if (!window.confirm('清空所有通知？')) return;
@@ -2553,9 +2530,6 @@ function wire() {
       toast(error.message, 'error');
     }
   });
-  for (const tab of document.querySelectorAll('[data-topic-tab]')) {
-    tab.addEventListener('click', () => setTopicTab(tab.dataset.topicTab));
-  }
   window.addEventListener('hashchange', () => showPage(pageFromHash(), false));
   $('#provider-protocol').addEventListener('change', () => updateProviderForm());
   $('#provider-vendor').addEventListener('change', () => {
