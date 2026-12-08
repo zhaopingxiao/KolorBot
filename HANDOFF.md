@@ -10,7 +10,7 @@
 >
 > 代码基线：当前 `origin/main`（具体提交见 `git log`）
 >
-> 当前状态：`pnpm build` / `pnpm test` 全部通过（145 个测试），单对话 + 话题驱动；Windows 单文件 release 已更新。
+> 当前状态：`pnpm build` / `pnpm test` 全部通过（144 个测试），单对话 + 话题驱动；Windows 单文件 release 已更新。
 
 ## 1. 这个项目是什么
 
@@ -216,8 +216,8 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 
 - 侧栏：
   - 顶部 KolorBot logo；
-  - 一条分割线：上方 **对话、本机**；下方 **agent 卡片、模型、任务、历史、技能**；
-  - **agent 卡片**在分割线下、模型上方：左侧圆形头像（来自 AI.md `head-image`，缺失显示名字首字），右侧名字；整张卡片可点击进入 Agent 页；
+  - 导航顺序：**对话、agent 卡片、模型、任务、历史、技能**，没有分割线；
+  - **agent 卡片**在对话下面、模型上方：左侧圆形头像（来自 AI.md `head-image`，缺失显示名字首字），右侧名字；整张卡片可点击进入 Agent 页；
 - Agent 识别：
   - 名字来自 AI.md 第一行 `# 名字`；
   - 头像通过 `/api/agent` + `/api/agent/avatar` 提供；
@@ -245,11 +245,9 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - Agent 页（`#/agent`，点击侧栏 agent 卡片进入）：
   - 顶部「设定」只显示名字、AI.md 大小和 `/self-md-update` / `/self-md-tell` 提示；
   - 不再显示 AI.md 预览、路径、固定格式或刷新；
-  - 下方「运行在」只有本机一项，名字为主机名；
-  - 「连接的设备」「连接的 Agent」暂时留空，作为后续入口。
+  - 不再有运行在、连接的设备、连接的 Agent 区块。
 - 模型页：提供商列表、添加、刷新模型、删除、当前模型选择。
 - 技能页：只显示 Agent Skill；Do 标识、技能详情。
-- 本机页：设备信息（主机名/系统/架构/CPU/内存/运行时间/版本/数据目录/模型配置）+ 连接的 Agent 列表（仅本机）。
 - 移动端 ≤900px：左侧抽屉、遮罩、Esc 关闭、输入框 16px 字号。
 
 ### 3.9 Windows release
@@ -260,8 +258,8 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 打包前需要把源码 `packages/kolorbot-web/public` 和 `inner/` 复制到 `staging/`；当前构建脚本会读取 `staging/public`。
 - 当前 release：
   - 版本 0.4.0
-  - 大小 136,422,912 bytes
-  - SHA256 `8FB4CDF6A2D5AF22371582AA2BCF3DC3B66E15DB6732325538CB66E4F7A5B366`
+  - 大小 136,420,352 bytes
+  - SHA256 `162E3870FE9F04FCC4A43C2C99789F0EC79860A3DEC12F4593C22730ADA777AA`
 - 运行中的 `KolorBotMain.exe` 会锁住输出文件；打包前先关闭旧进程，或先改名旧 exe 再构建。
 - 未显式指定端口时，CLI、release 和 `restart.cmd` 都按 **3399 → 3420 → 随机** 选择；显式 `--port` / `KOLOR_WEB_PORT` 不回退。
 
@@ -319,7 +317,6 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 | GET | `/api/topics/:slug/tasks` | 某话题的全部任务 |
 | DELETE | `/api/tasks/:id` | 手动删除一条任务（并刷新定时器） |
 | GET | `/api/agent` | Agent 名字、头像路径、`avatarUrl` |
-| GET | `/api/local` | 本机设备信息 + 本机 Agent 列表 |
 | GET | `/api/agent/avatar` | 读取 AI.md 指向的本地头像文件 |
 | GET | `/api/calendar` | 所有话题合并后的对话日历 |
 | GET | `/api/days/:date` | 某天所有话题的聊天片段和记忆 |
@@ -367,12 +364,12 @@ npm run web       # 默认尝试 3399 -> 3420 -> 随机
 当前测试：
 
 ```text
-pnpm test  ✅ 145/145
+pnpm test  ✅ 144/144
   kolorbot-agent-loop 61
   kolorbot-conversation 8
   kolorbot-skills     9
   kolorbot-memory     11
-  kolorbot-web        56
+  kolorbot-web        55
 ```
 
 UI 没有自动化浏览器测试。改 `public/app.js` 后至少手测：发送/流式、话题切换、刷新重连、取消、滚动、Markdown、agent 卡片、指令补全、设定页。
@@ -386,7 +383,7 @@ UI 没有自动化浏览器测试。改 `public/app.js` 后至少手测：发送
 5. **跨本地日期强制新 segment**：第二天第一条普通消息会关闭前一天 segment 并触发整理。
 6. **AI.md 头部固定**：`# 名字` → `## head-image` → `> 头像路径`；改格式会导致名字/头像解析不到。
 7. **头像服务只读本地图片**：路径相对 agent 或绝对路径；扩展名限 png/jpg/jpeg/webp/gif/svg；`http(s)` 直接交给 `<img>`。
-8. **agent 卡片和 Agent 页依赖 `/api/agent` + `/api/memory` + `/api/local`**；没有 AI.md 时显示回退名 `KolorBot`，不是错误。
+8. **agent 卡片和 Agent 页依赖 `/api/agent` + `/api/memory`**；没有 AI.md 时显示回退名 `KolorBot`，不是错误。
 9. **历史入口只在侧栏「历史」**；对话标题不再显示历史图标。
 10. **对话轮询不能强制滚底**：`loadConversation` 用签名跳过无变化重建；有变化时 `renderMessages(false)` 保留位置。
 11. **`/api/memory` 仍保留旧日记后端**，但 Agent 页不再展示日记；自动整理开关目前只能通过 API/`memory.json` 修改。
@@ -398,7 +395,7 @@ UI 没有自动化浏览器测试。改 `public/app.js` 后至少手测：发送
 17. **`--host 0.0.0.0` 会暴露无鉴权 UI**。
 18. **静态资源必须进 `STATIC_FILES`**；只放 public 不会自动可访问。
 19. **打包前关掉运行中的 exe**，否则 copyfile EBUSY。
-20. **测试数不要写回旧值**：当前 145（conversation 8；memory 11；agent-loop 61；web 56）。
+20. **测试数不要写回旧值**：当前 144（conversation 8；memory 11；agent-loop 61；web 55）。
 
 ## 8. 已知限制 / 可以继续做
 
@@ -431,17 +428,17 @@ pnpm test
 当前状态（2026-11-21）：
 - 单对话 + 话题驱动，只有一条 conversation.db；没有 scheduler/定时任务。
 - 模型只来自「模型」页的 OpenAI Chat Completions 提供商；没有内置默认模型。
-- 侧栏是 对话 / 本机 | agent 卡片 / 模型 / 任务 / 历史 / 技能，中间一条分割线；agent 卡片整张可点击，不再有 ⋯ 菜单。
+- 侧栏是 对话 / agent 卡片 / 模型 / 任务 / 历史 / 技能，没有分割线；agent 卡片整张可点击，不再有 ⋯ 菜单。
 - 任务页按话题列出有任务的话题，点进去看全部任务并手动删除；定时任务在列表里带 dueAt。
 - 对话页标题不再显示历史图标；历史从侧栏「历史」进入。
 - 对话轮询不会强制滚到底；标题下只显示相对时间。
-- Agent 页只显示设定（名字 + AI.md 大小）和运行环境占位；不再有 AI.md 预览。页面 key/hash 是 `agent`。
+- Agent 页只显示设定（名字 + AI.md 大小）；不再有 AI.md 预览或运行环境区块。页面 key/hash 是 `agent`。
 - 输入框输入 / 弹出三条指令补全：/self-md-update、/self-md-tell、/update-daily-memory。
 - AI.md 固定格式：# 名字 → ## head-image → > 头像路径。
 - 新记忆文件：agent/memory/<slug>.md 话题主文件 + memory/segment/<YYYY-MM-DD-HH-mm>.md 记录；write_topic_note 只在整理任务启用。
 - 默认端口：3399 → 3420 → 随机；显式 --port / KOLOR_WEB_PORT 不回退。
 - Electron 桌面端已删除，暂停使用。
-- 测试 145/145；release SHA256 8FB4CDF6A2D5AF22371582AA2BCF3DC3B66E15DB6732325538CB66E4F7A5B366。
+- 测试 144/144；release SHA256 162E3870FE9F04FCC4A43C2C99789F0EC79860A3DEC12F4593C22730ADA777AA。
 - 代码已推送到 https://github.com/zhaopingxiao/KolorBot.git。
 ```
 
@@ -467,7 +464,7 @@ pnpm test
 | `packages/kolorbot-web/src/topic-classifier.ts` | 话题判定 |
 | `packages/kolorbot-web/public/index.html` | UI 结构：侧栏 / agent 卡片 / 页面 / 输入框 |
 | `packages/kolorbot-web/public/styles.css` | 白色主题、agent 卡片、指令补全、移动端 |
-| `packages/kolorbot-web/public/app.js` | 页面路由、对话/话题/Agent/本机、流式/滚动、agent 卡片、指令补全 |
+| `packages/kolorbot-web/public/app.js` | 页面路由、对话/话题/Agent、流式/滚动、agent 卡片、指令补全 |
 | `packages/kolorbot-web/public/icons/` | 侧栏/话题/设置 SVG 图标 |
 | `restart.cmd` + `scripts/restart.ps1` | 启停脚本，日志 `logs/kolorbot-web.log` |
 | `inner/skills/browseruse/` | 内置无头浏览器技能 |
@@ -489,4 +486,4 @@ b8eaeec feat(web): move topics entry into the chat header
 8e36b50 feat(diary): current-topic tools, strict headings and topic memory UI
 ```
 
-0.4.0 核心变化：单对话 + 话题驱动、话题记忆/日记、Windows release、侧栏导航与分割线、可点击 agent 卡片、本机页、Agent 页、指令补全。更早的 0.1/0.2/0.3 历史和详细截图可查 README 与 git log。
+0.4.0 核心变化：单对话 + 话题驱动、话题记忆/日记、Windows release、侧栏导航、可点击 agent 卡片、Agent 页、指令补全。更早的 0.1/0.2/0.3 历史和详细截图可查 README 与 git log。

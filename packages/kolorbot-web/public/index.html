@@ -21,12 +21,6 @@
             <img class="nav-icon" src="/icons/chat.svg" alt="" width="18" height="18" />
             <span>对话</span>
           </button>
-          <button class="nav-item" data-page="local">
-            <img class="nav-icon" src="/icons/computer.svg" alt="" width="18" height="18" />
-            <span>本机</span>
-          </button>
-
-          <div class="nav-divider" role="separator"></div>
 
           <div class="agent-card" id="agent-card" role="button" tabindex="0" title="打开 Agent 设定">
             <div class="agent-avatar" aria-hidden="true">
@@ -83,15 +77,6 @@
               </div>
             </div>
           </footer>
-        </section>
-
-        <section id="page-local" class="page hidden">
-          <div class="page-inner">
-            <p class="page-lead">这台机器的运行状态，以及当前连接的 Agent。</p>
-            <div id="local-device" class="device-grid"></div>
-            <h2 class="local-section-title">连接的 Agent</h2>
-            <div id="local-agents" class="list"></div>
-          </div>
         </section>
 
         <section id="page-topics" class="page hidden">
@@ -200,25 +185,6 @@
                 发送 <code>/self-md-update</code> 让 AI 按当前对话更新设定；发送
                 <code>/self-md-tell 你是一个温柔的 AI…</code> 让它按你给的信息更新。AI.md 超过 1 MiB 需要删减。
               </p>
-            </section>
-
-            <section class="agent-section">
-              <h2 class="agent-section-title">运行在</h2>
-              <div id="agent-runs" class="list"></div>
-            </section>
-
-            <section class="agent-section">
-              <h2 class="agent-section-title">连接的设备</h2>
-              <div id="agent-devices" class="list">
-                <p class="topic-empty">暂无连接的设备。</p>
-              </div>
-            </section>
-
-            <section class="agent-section">
-              <h2 class="agent-section-title">连接的 Agent</h2>
-              <div id="agent-agents" class="list">
-                <p class="topic-empty">暂无连接的 Agent。</p>
-              </div>
             </section>
           </div>
         </section>
