@@ -21,7 +21,7 @@ KolorBot 是一个 Node.js 智能体（agent）运行时，带本地 Web 聊天�
 - `<system-memory>`：AI.md + `agent/memory/<slug>.md` 话题主文件；
 - `<system-last-message>`：上一个话题最后 10 条 user/assistant 文本。
 
-同一话题后续消息不重复注入，只有 AI.md 变更时才重新发送。心跳是内置的定时任务：默认在上一次心跳或用户任务完成后 50 分钟运行。
+同一话题后续消息不重复注入，只有 AI.md 变更时才重新发送。项目是话题里的长期工作项；心跳默认在上一次心跳或用户任务完成后 50 分钟运行，只跟进到期的项目。
 
 只要传入 `apiUrl`、`apiModelName`、`apiKey` 就能跑；工具由 agent-loop 本地注册，do 技能也可以在进程内注册命令。KolorFrame 的本地工具由 agent-loop 默认注册，AI 始终有文件/bash/技能能力。
 
@@ -62,7 +62,7 @@ kolorbot/
 ```bash
 pnpm install
 pnpm build
-pnpm test      # 144 个测试
+pnpm test      # 142 个测试
 pnpm demo      # 完全离线：本地假模型 + 本地工具
 ```
 
@@ -118,7 +118,7 @@ npm run web -- --host 0.0.0.0
 
 ![工具调用](docs/tool-call.png)
 
-移动端顶部左侧的三条杠打开侧栏菜单（品牌 + Agent、对话、模型、任务、历史、技能）。
+移动端顶部左侧的三条杠打开侧栏菜单（品牌 + Agent、对话、模型、项目、历史、技能）。
 
 ![移动端](docs/mobile.png)
 
@@ -482,28 +482,36 @@ Agent 页的设定区只显示名字和 AI.md 大小。新 segment 的记忆按�
 
 `write_topic_note` / `write_topic` 只在整理任务里启用；普通聊天中调用会返回错误，模型也不应再用 `write_file` 改 `memory/` 目录。
 
+整理任务还会用 `project_add` 发现项目：需要持续跟进的写成 `kind="followup"` 并给出 `follow_up_at`，其余写成 `kind="fixed"`。普通聊天没有 `project_add`；AI 自主创建定时项目用 `project_schedule`。
+
 也可以发送 `/update-daily-memory` 立即整理（UI 会调用 `/api/diary/organize`，同样使用独立整理 Agent，不占用主对话）。
 
-### 心跳
+### 项目与心跳
 
-心跳是一个后台定时任务，不会占用主对话或把心跳过程写进对话：
+项目属于话题，有三种：
+
+- **心跳跟进项目**：整理话题片段时发现，需要持续跟进；字段是项目名、主要内容、跟进时机（`follow_up_at`）。到点由心跳依次跟进。
+- **固定项目**：整理话题片段时发现，但不需要定时跟进；只作为话题背景记录。
+- **定时项目**：AI 在普通对话里用 `project_schedule` 自主创建，字段是项目名、主要内容、执行时间；每个项目有独立定时器，不进入心跳队列。
+
+整理话题片段是唯一的心跳/固定项目发现入口；心跳不再扫描新消息来创建项目。整理 Agent 调用 `project_add`，心跳 Agent 不能创建项目。话题的所有项目会写进新 segment 的 `<system-memory>`，`get-topic-do` 也会返回同一份项目列表。
+
+心跳是一个后台任务，不会占用主对话或把心跳过程写进对话：
 
 - 默认在上一次心跳或用户任务完成后 **50 分钟**运行；
-- 每次心跳读取上一次检查（`checkedAt`）到现在之间的所有新用户/助手消息，并按消息原属话题分组；
-- 需要持续跟进的事项由心跳 Agent 用 `heartbeat_task_add` 加到对应话题的任务列表；一次性问答和已完成事项不会变成任务；
-- 然后用 `heartbeat_tasks` 读取**所有话题**的任务列表，按 `position` 顺序逐条跟进；
-- `pending` / `in_progress` 是活动队列；`blocked` 会写清阻塞原因后跳过；`done` / `cancelled` 默认不再显示；
-- 任务保存在 `conversation.db` 的 `topic_tasks` 表，重启后继续；
-- 心跳使用独立 Agent 和独立上下文，结束后只保留文件/工作区改动和任务变化。
+- 读取所有话题项目的跟进时机，只挑出 `follow_up_at <= now` 的心跳跟进项目，按到期时间、再按 `position` 依次跟进；
+- `pending` / `in_progress` 是活动状态；`blocked` 写清阻塞原因后跳过；固定项目只作参考；定时项目有自己的定时器，心跳不执行；
+- 跟进后调用 `project_update` 标记 `done` / `blocked`，需要下次再跟进的项目设置新的 `follow_up_at`；
+- 项目保存在 `conversation.db` 的 `topic_tasks` 表（内部旧表名），重启后继续；
+- 心跳使用独立 Agent 和独立上下文，结束后只保留文件/工作区改动和项目变化。
 
-定时任务（和普通跟进任务不同）：
+定时项目（和心跳跟进项目不同）：
 
-- AI 用 `heartbeat_task_schedule({ topic, title, detail, date?, time })` 创建一次性定时任务；任务进入对应话题的任务列表；
-- 每个定时任务有自己的定时器，只在指定时间执行指定任务，不会被普通心跳提前执行；
-- 到点后使用独立 Agent，只执行该任务，不读取/推进其他任务队列；
-- 如果和普通心跳相撞，心跳让路（`hasDueTask` / `isRunning` 检查），优先执行定时任务；
-- 旧的 `heartbeat_time` / `heartbeat_break` 和“把最近一次心跳移到目标时间”的逻辑已移除；
-- 任务页「任务」按话题展示所有任务，可以手动删除；`GET /api/tasks` 返回有任务的话题。
+- AI 用 `project_schedule({ topic, name, content, date?, time })` 创建一次性定时项目；
+- 每个定时项目有自己的定时器，只在指定时间执行指定项目，不会被普通心跳提前执行；
+- 到点后使用独立 Agent，只执行该项目，不读取/推进其他项目队列；
+- 如果和普通心跳相撞，心跳让路（`hasDueTask` / `isRunning` 检查），优先执行定时项目；
+- 项目页「项目」按话题展示所有项目，可以手动删除；`GET /api/projects` 返回有项目的话题。
 
 不再读取 `~/.kolorbot/agent/HEARTBEAT.md`。
 
@@ -513,7 +521,7 @@ Agent 页的设定区只显示名字和 AI.md 大小。新 segment 的记忆按�
 GET /api/heartbeat
 ```
 
-返回 `nextAt`、`lastAt`、`checkedAt`、`scheduledNextAt` 和当前活动任务。
+返回 `nextAt`、`lastAt`、`checkedAt`、`scheduledNextAt` 和当前活动项目。
 
 也可以发送 `/update-daily-memory` 立即整理（UI 会调用 `/api/diary/organize`，同样使用独立整理 Agent，不占用主对话）。
 
@@ -533,7 +541,7 @@ GET /api/heartbeat
 topics          (slug, name, created_at, updated_at)
 segments        (id, topic_slug, topics_json, started_at, ended_at, memory_signature, memory_file, diary_at)
 messages        (id, segment_id, topic_slug, role, data_json, created_at)
-topic_tasks     (id, topic_slug, kind, title, detail, status, position, due_at, source_message_id, created_at, updated_at)
+topic_tasks     (id, topic_slug, kind, title, detail, status, position, follow_up_at, due_at, source_message_id, created_at, updated_at)
 ```
 
 整个应用只有一条对话；`segments` 是一次「话题访问」。切换话题（包括切回旧话题）会新建 segment，模型上下文只包含当前 segment 的消息。旧的多会话数据已归档到 `D:\deepseek_harness_workspace\backup\kolorbot-memory-2026-11-14`。
@@ -980,10 +988,10 @@ const removeField = kb.setGlobal('myField', 123);
 | GET | `/api/topics/:slug` | 该话题的对话日期、已有记忆日期和按月份分组的日历数据 |
 | GET | `/api/topics/:slug/days/:date` | 该话题某天的聊天片段 + 当天话题记忆 + `hasDiary` |
 | POST | `/api/topics/:slug/days/:date/diary` | 为这一天补写该话题记忆（异步 202） |
-| GET | `/api/topics/:slug/tasks` | 该话题的全部任务（含已完成） |
-| GET | `/api/tasks` | 所有有任务的话题 + 任务计数 |
-| DELETE | `/api/tasks/:id` | 手动删除一条任务（并刷新定时器） |
-| GET | `/api/heartbeat` | 心跳 nextAt/lastAt/checkedAt/scheduledNextAt + 活动任务 |
+| GET | `/api/topics/:slug/projects` | 该话题的全部项目（含已完成） |
+| GET | `/api/projects` | 所有有项目的话题 + 项目计数 |
+| DELETE | `/api/projects/:id` | 手动删除一个项目（并刷新定时器） |
+| GET | `/api/heartbeat` | 心跳 nextAt/lastAt/checkedAt/scheduledNextAt + 活动项目 |
 | POST | `/api/diary/organize` | 把所有未整理片段交给独立记忆 Agent（异步 202） |
 | GET/POST | `/api/providers` | 提供商列表（key 已脱敏）/ 添加并识别模型 |
 | DELETE | `/api/providers/:id` | 删除提供商 |
@@ -1068,13 +1076,13 @@ Content-Type: application/json
 pnpm test
 ```
 
-共 144 个测试：
+共 142 个测试：
 
 - `kolorbot-agent-loop`（61）：SSE 分片、流式工具调用拼装、并行/独占调度、取消、超时、上下文导入校验、真实 HTTP 假模型端到端；KolorFrame 的读写、目录、bash、后台任务、skills、`read_image`。
-- `kolorbot-conversation`（8）：话题复用、segment 切换、消息持久化、增量消息窗口、最后 10 条文本、话题任务顺序与定时任务、状态持久化、未知话题拒绝、默认数据目录。
+- `kolorbot-conversation`（8）：话题复用、segment 切换、消息持久化、增量消息窗口、最后 10 条文本、项目顺序与定时项目、项目状态/跟进时机持久化、未知话题拒绝、默认数据目录。
 - `kolorbot-skills`（9）：frontmatter 解析、列表、描述回退、签名变化、详情与文件列表、缺失目录。
 - `kolorbot-memory`（11）：`<system-memory>` / `<system-last-message>`、话题文件、日记片段查找（今天→最近→最早）、1 MiB 截断、`/self-md-*` 命令、话题日记触发文案。
-- `kolorbot-web`（55）：静态页/配置/单对话 API、话题判定与切换、跨天强制分段、话题记忆与上一话题最后 10 条注入、同一话题不重复注入、工具调用落库、`/api/memory`、独立整理 Agent（write_topic_note + segment 文件）、话题日历/当天片段 API、CLI 子命令、提供商存储与模型切换、外部消息回调、端口 3399 → 3420 → 随机回退、skill code 插件服务、自动整理、今日对话过滤、do 工具、心跳增量、话题任务、定时任务与任务页 API。
+- `kolorbot-web`（53）：静态页/配置/单对话 API、话题判定与切换、跨天强制分段、话题记忆与上一话题最后 10 条注入、同一话题不重复注入、工具调用落库、`/api/memory`、独立整理 Agent（write_topic_note + segment 文件 + 项目发现）、话题日历/当天片段 API、CLI 子命令、提供商存储与模型切换、外部消息回调、端口 3399 → 3420 → 随机回退、skill code 插件服务、自动整理、今日对话过滤、do 工具、心跳到期项目、项目增改/定时项目/项目页 API。
 
 全部测试不需要网络和 API key。
 

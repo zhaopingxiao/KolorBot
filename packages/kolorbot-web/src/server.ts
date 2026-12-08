@@ -17,12 +17,13 @@ import { SingleConversation } from './conversation-session.js';
 import { AgentPool } from './agent-pool.js';
 import { resolveWebConfig, type WebConfig, type WebConfigOverrides } from './config.js';
 import { IdleDiary } from './diary-idle.js';
-import { HeartbeatScheduler, HEARTBEAT_INTERVAL_MS } from './heartbeat.js';
+import { HeartbeatScheduler } from './heartbeat.js';
 import {
-  createHeartbeatTaskTools,
-  formatConversationDelta,
-  formatTopicTasks,
-} from './heartbeat-tasks.js';
+  createProjectTools,
+  formatDueFollowupProjects,
+  formatTopicProjects,
+  formatTopicProjectsForMemory,
+} from './topic-projects.js';
 import { ScheduledTaskScheduler } from './task-scheduler.js';
 import { DoSkills } from './do-skills.js';
 import {
@@ -123,7 +124,7 @@ const KOLOR_SYSTEM_PROMPT = [
   DEFAULT_SYSTEM_PROMPT,
   '',
   'The conversation is organized into topics. get-day-do, get-topic-do and get-topic-list are available for reading. write_topic is available; write_topic_note is only enabled during an explicit memory turn; in ordinary chat, do not write segment memory or topic main files.',
-  'Follow-up tasks live under topics. Use heartbeat_task_add / heartbeat_task_update when the user asks to track or finish a multi-step task; heartbeat_tasks reads every topic list in order. Use heartbeat_task_schedule when the user asks to do one specific thing at a fixed date/time; it gets its own timer and is not part of the heartbeat queue. Do not turn one-off questions into tasks.',
+  'Projects belong to topics. project_schedule creates an AI-requested one-shot timed project (name, main content, local time); it has its own timer. project_update records verified results or changes. project_list reads every topic project. Follow-up/fixed projects are discovered only while organizing memory, not from ordinary chat.',
   'Finish what you start: do not end a turn with a promise to do something later, and do not stop after a plan or a partial implementation. Keep calling tools and verifying until the task is actually done, then report briefly. Only stop early when you need information or permission from the user.',
 ].join('\n');
 
@@ -298,8 +299,9 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         writeEnabled: () => diaryWriteAllowed,
       }),
       ...doSkills.tools(),
-      ...createHeartbeatTaskTools(store.store, {
-        onTasksChanged: () => taskScheduler?.refresh(),
+      ...createProjectTools(store.store, {
+        canSchedule: true,
+        onChanged: () => taskScheduler?.refresh(),
       }),
     ],
     kolorFrame: {
@@ -331,6 +333,10 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         writeAt: () => diaryJobWriteAt,
       }),
       ...doSkills.tools(),
+      ...createProjectTools(store.store, {
+        canAdd: () => diaryJobWrite,
+        onChanged: () => taskScheduler?.refresh(),
+      }),
     ],
     kolorFrame: {
       root: config.frameRoot,
@@ -359,8 +365,8 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         writeEnabled: () => false,
       }),
       ...doSkills.tools(),
-      ...createHeartbeatTaskTools(store.store, {
-        onTasksChanged: () => taskScheduler?.refresh(),
+      ...createProjectTools(store.store, {
+        onChanged: () => taskScheduler?.refresh(),
       }),
     ],
     kolorFrame: {
@@ -383,8 +389,8 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         writeEnabled: () => false,
       }),
       ...doSkills.tools(),
-      ...createHeartbeatTaskTools(store.store, {
-        onTasksChanged: () => taskScheduler?.refresh(),
+      ...createProjectTools(store.store, {
+        onChanged: () => taskScheduler?.refresh(),
       }),
     ],
     kolorFrame: {
@@ -776,70 +782,75 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         lastAt: heartbeatScheduler?.lastAt() ?? null,
         checkedAt: heartbeatScheduler?.checkedAt() ?? null,
         scheduledNextAt: taskScheduler?.nextAt() ?? null,
-        tasks: store.store.listTopicTasks(),
+        projects: store.store.listTopicTasks(),
       });
       return;
     }
 
-    if (pathname === '/api/tasks' && method === 'GET') {
-      const tasks = store.store.listTopicTasks({ includeDone: true });
+    if (pathname === '/api/projects' && method === 'GET') {
+      const projects = store.store.listTopicTasks({ includeDone: true });
       const counts = new Map<string, {
         total: number;
-        active: number;
+        followup: number;
+        fixed: number;
         scheduled: number;
         done: number;
       }>();
-      for (const task of tasks) {
-        const count = counts.get(task.topicSlug) ?? {
+      for (const project of projects) {
+        const count = counts.get(project.topicSlug) ?? {
           total: 0,
-          active: 0,
+          followup: 0,
+          fixed: 0,
           scheduled: 0,
           done: 0,
         };
         count.total += 1;
         if (
-          task.kind === 'followup' &&
-          (task.status === 'pending' || task.status === 'in_progress' || task.status === 'blocked')
+          project.kind === 'followup' &&
+          (project.status === 'pending' ||
+            project.status === 'in_progress' ||
+            project.status === 'blocked')
         ) {
-          count.active += 1;
+          count.followup += 1;
         }
+        if (project.kind === 'fixed') count.fixed += 1;
         if (
-          task.kind === 'scheduled' &&
-          (task.status === 'pending' || task.status === 'in_progress')
+          project.kind === 'scheduled' &&
+          (project.status === 'pending' || project.status === 'in_progress')
         ) {
           count.scheduled += 1;
         }
-        if (task.status === 'done' || task.status === 'cancelled') count.done += 1;
-        counts.set(task.topicSlug, count);
+        if (project.status === 'done' || project.status === 'cancelled') count.done += 1;
+        counts.set(project.topicSlug, count);
       }
       const topics = store.store
         .listTopics()
         .filter((topic) => (counts.get(topic.slug)?.total ?? 0) > 0)
         .map((topic) => ({ ...topic, ...(counts.get(topic.slug) as object) }));
-      sendJson(response, 200, { topics, total: tasks.length });
+      sendJson(response, 200, { topics, total: projects.length });
       return;
     }
 
-    const topicTasksMatch = /^\/api\/topics\/([^/]+)\/tasks$/.exec(pathname);
-    if (topicTasksMatch !== null && method === 'GET') {
-      const slug = decodeURIComponent(topicTasksMatch[1] as string);
+    const topicProjectsMatch = /^\/api\/topics\/([^/]+)\/projects$/.exec(pathname);
+    if (topicProjectsMatch !== null && method === 'GET') {
+      const slug = decodeURIComponent(topicProjectsMatch[1] as string);
       const topic = store.store.topic(slug);
       if (topic === undefined) throw new HttpError(404, 'unknown topic');
       sendJson(response, 200, {
         topic,
-        tasks: store.store.listTopicTasks({ topicSlug: slug, includeDone: true }),
+        projects: store.store.listTopicTasks({ topicSlug: slug, includeDone: true }),
       });
       return;
     }
 
-    const taskDeleteMatch = /^\/api\/tasks\/([^/]+)$/.exec(pathname);
-    if (taskDeleteMatch !== null && method === 'DELETE') {
-      const id = decodeURIComponent(taskDeleteMatch[1] as string);
-      const task = store.store.topicTask(id);
-      if (task === undefined) throw new HttpError(404, 'unknown task');
+    const projectDeleteMatch = /^\/api\/projects\/([^/]+)$/.exec(pathname);
+    if (projectDeleteMatch !== null && method === 'DELETE') {
+      const id = decodeURIComponent(projectDeleteMatch[1] as string);
+      const project = store.store.topicTask(id);
+      if (project === undefined) throw new HttpError(404, 'unknown project');
       store.store.deleteTopicTask(id);
       taskScheduler?.refresh();
-      sendJson(response, 200, { deleted: true, task });
+      sendJson(response, 200, { deleted: true, project });
       return;
     }
 
@@ -1566,6 +1577,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         persona,
         topicName: input.topic.name,
         topicContent: readTopicMemory(config.agentRoot, input.topic.slug),
+        projects: formatTopicProjectsForMemory(store.store, input.topic.slug),
       });
       if (memoryBlock !== '') blocks.push(memoryBlock);
       store.store.setSegmentMemorySignature(input.segment.id, signature);
@@ -1947,37 +1959,25 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     return { started: true };
   }
 
-  /** Start of the conversation window for the next heartbeat. */
-  function heartbeatSince(now: Date): Date {
-    const raw = heartbeatScheduler?.checkedAt() ?? heartbeatScheduler?.lastAt();
-    const parsed = raw === undefined ? NaN : Date.parse(raw);
-    return new Date(
-      Number.isFinite(parsed) ? parsed : now.getTime() - HEARTBEAT_INTERVAL_MS,
-    );
-  }
-
-  function buildHeartbeatMessage(now: Date, since: Date): string {
-    const messages = store.store.messagesSince(since.toISOString());
-    const topics = store.store.listTopics();
-    const delta = formatConversationDelta(messages, topics);
-    const tasks = formatTopicTasks(store.store);
+  function buildHeartbeatMessage(now: Date): string {
+    const projects = formatTopicProjects(store.store);
+    const due = formatDueFollowupProjects(store.store, now);
     return [
       `It is ${now.toLocaleString('sv-SE')}. This is an automatic heartbeat, not a user message.`,
-      `Conversation window: ${since.toLocaleString('sv-SE')} → ${now.toLocaleString('sv-SE')} (${messages.length} stored messages).`,
       '',
-      'New conversation since the previous heartbeat:',
-      delta,
+      'All topic projects:',
+      projects,
       '',
-      'Task lists for all topics, in follow-up order:',
-      tasks,
+      'Follow-up projects due now (follow in this order):',
+      due,
       '',
       'Do this now:',
-      '1. Review the new conversation. When a message needs later follow-up (waiting on someone, recurring check, unfinished or blocked work, a promise to revisit), call heartbeat_task_add with the topic slug shown in brackets. Do not add one-off Q&A, already finished work, or vague ideas.',
-      '2. Call heartbeat_tasks after adding tasks, then follow the refreshed active follow-up list from top to bottom. Never execute a task marked as scheduled; those have their own timer.',
-      '3. Work on one task at a time and actually use tools to continue it. If a task needs context, call get-topic-do first. Do not skip an earlier pending task to work on a later one.',
-      '4. After verifying the result, call heartbeat_task_update to mark the task done. If it cannot proceed, mark it blocked with the concrete blocker and move to the next task. Never mark done without verification.',
-      '5. If there are no new follow-up tasks and no active tasks, reply "No heartbeat action." Do not invent work.',
-      'Reply with a short summary of what you added, did, or why you stopped.',
+      '1. Follow only the due follow-up projects above, from top to bottom. Fixed projects are reference only; scheduled projects have their own timer and must not be run here.',
+      '2. Work on one project at a time and actually use tools to continue it. Call get-topic-do for its topic when you need the main file, recent segments, or the project list.',
+      '3. After verifying the result, call project_update to mark the project done. If it cannot proceed, mark it blocked with the concrete blocker and move to the next due project. For recurring follow-ups, set the next follow_up_at instead of marking done.',
+      '4. Never create projects from a heartbeat; discovery happens while organizing memory. Do not invent work.',
+      '5. If no follow-up project is due, reply "No heartbeat action."',
+      'Reply with a short summary of what you did.',
     ].join('\n');
   }
 
@@ -1990,18 +1990,17 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     }
     if (runs.isRunning(store.id)) return false;
     if (taskScheduler?.isRunning() || taskScheduler?.hasDueTask(60_000)) {
-      options.logger?.('heartbeat deferred: a scheduled task is due');
+      options.logger?.('heartbeat deferred: a scheduled project is due');
       return false;
     }
     const startedAt = new Date();
-    const since = heartbeatSince(startedAt);
     const agentId = `heartbeat-${randomUUID()}`;
     try {
       await heartbeatPool.ensureSignature();
       const agent = await heartbeatPool.get(agentId, [], target);
-      for await (const _event of agent.stream(buildHeartbeatMessage(startedAt, since))) {
+      for await (const _event of agent.stream(buildHeartbeatMessage(startedAt))) {
         // The heartbeat runs in the background; only its file/workspace
-        // changes, task-list changes and tools are kept.
+        // changes and project updates are kept.
       }
       heartbeatScheduler?.markChecked(startedAt);
       return true;
@@ -2013,7 +2012,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     }
   }
 
-  /** Run exactly one scheduled task in an isolated agent. */
+  /** Run exactly one scheduled project in an isolated agent. */
   async function runScheduledTask(task: TopicTask): Promise<boolean> {
     const target = activeTarget();
     if (target === undefined) {
@@ -2039,14 +2038,14 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
   function buildScheduledTaskMessage(task: TopicTask, topicName: string): string {
     const due = task.dueAt === undefined ? '' : new Date(task.dueAt).toLocaleString('sv-SE');
     return [
-      `It is ${new Date().toLocaleString('sv-SE')}. This is a scheduled task, not a user message.`,
-      `Task [${task.id}] in topic ${topicName} (${task.topicSlug}) was scheduled for ${due}.`,
+      `It is ${new Date().toLocaleString('sv-SE')}. This is a scheduled project, not a user message.`,
+      `Project [${task.id}] in topic ${topicName} (${task.topicSlug}) was scheduled for ${due}.`,
       '',
-      `Title: ${task.title}`,
-      task.detail.trim() === '' ? '(no extra detail)' : `Detail:\n${task.detail.trim()}`,
+      `Project name: ${task.title}`,
+      task.detail.trim() === '' ? '(no extra content)' : `Main content:\n${task.detail.trim()}`,
       '',
-      'Execute only this task now. Do not start other tasks, do not work on the heartbeat queue, and do not add unrelated work.',
-      'Use tools and verify the result. Mark it done with heartbeat_task_update when it is actually complete; if it cannot proceed, mark it blocked with the concrete reason.',
+      'Execute only this project now. Do not start other projects, do not work on the heartbeat queue, and do not add unrelated work.',
+      'Use tools and verify the result. Mark it done with project_update when it is actually complete; if it cannot proceed, mark it blocked with the concrete reason.',
       'Reply with a short summary of what you did.',
     ].join('\n');
   }

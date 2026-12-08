@@ -10,7 +10,7 @@
 >
 > 代码基线：当前 `origin/main`（具体提交见 `git log`）
 >
-> 当前状态：`pnpm build` / `pnpm test` 全部通过（144 个测试），单对话 + 话题驱动；Windows 单文件 release 已更新。
+> 当前状态：`pnpm build` / `pnpm test` 全部通过（142 个测试），单对话 + 话题驱动；Windows 单文件 release 已更新。
 
 ## 1. 这个项目是什么
 
@@ -62,7 +62,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 事件流、取消、超时、`concludeTurn`、上下文导入导出。
 - 本地工具：文件读写、bash、后台 bash、技能读取、`read_image`。`read_image` 会把图片附到下一次模型请求；不支持视觉的模型自动降级。
 - 后台 bash：`bash({ wait: true })` 立即返回任务名（首个命令参数 + `_2`/`_3`），后台输出由 `read_bash_output` 读取，`stop_bash` 停止；最多 8 个同时运行，重启不保留。完成时通过 Web 会话通知 AI。
-- `KOLOR_SYSTEM_PROMPT` 描述：话题组织、`get-topic-list` / `get-day-do` / `get-topic-do` 可读、`write_topic_note` 等写入只在整理任务启用；普通聊天不要写话题记忆。
+- `KOLOR_SYSTEM_PROMPT` 描述：话题组织、`get-topic-list` / `get-day-do` / `get-topic-do` 可读、`write_topic_note` 等写入只在整理任务启用；项目用 `project_list` / `project_schedule` / `project_update`，发现项目只在整理任务用 `project_add`。
 
 ### 3.2 单对话与话题（`kolorbot-conversation`）
 
@@ -79,7 +79,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 新话题创建/复用 topic，开始新 segment，`pool.disposeSession('main')`。
 - 模型上下文只包含当前 segment；切回旧话题也开新 segment，不恢复该话题旧消息。
 - 新 segment 第一条注入：
-  - `<system-memory>`：AI.md + `agent/memory/<slug>.md` 话题主文件；
+  - `<system-memory>`：AI.md + `agent/memory/<slug>.md` 话题主文件 + 该话题的所有项目（`## Projects`）；
   - `<system-last-message>`：上一 segment 最后 10 条 user/assistant 文本。
 - 同一 segment 内只有 AI.md 变化才重新注入记忆。
 - 重置 `/api/sessions/main/reset` 清空消息/segment，保留话题与记忆文件。
@@ -126,32 +126,39 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 整理工具是 `write_topic_note({ content, topics })`：`content` 写 segment 文件，`topics` 是 `{ slug, main }` 数组，包含主要话题和所有涉及话题的完整新主文件。
 - 每个 segment 单独整理；服务端绑定当前 segment、主要话题和最后消息时间。
 - 整理 Agent 先调用 `get-topic-do`，再更新所有涉及话题；segment 的 `topics` 写入数据库。
-- 任务完成后上下文丢弃，只保留 segment 文件、话题主文件和 `diary_at`。
+- 整理 Agent 用 `project_add` 发现项目：需要持续跟进的项目写 `kind="followup"` + `follow_up_at`，其余写 `kind="fixed"`。普通聊天没有这个工具。
+- 任务完成后上下文丢弃，只保留 segment 文件、话题主文件、项目记录和 `diary_at`。
 - 10 分钟静默仍作为兜底；主对话每轮结束后还会扫描除当前 segment 外的 pending segment，补做切换时漏掉的整理。
 - 历史页补写、UI `/update-daily-memory` 也走独立整理 Agent（`/api/diary/organize`）。
 
-### 3.4.1 心跳
+### 3.4.1 项目与心跳
 
-- 默认周期：上一次心跳或用户任务完成后 **50 分钟**；每轮普通 `/api/chat` 在 finally 里调用 `heartbeat.noteActivity()` 重排。
+- 项目属于话题，内部仍存在 `topic_tasks` 表，但 UI/API/工具都叫「项目」。
+- 三种项目：
+  - `followup`：整理话题片段时发现，需要持续跟进；`follow_up_at` 是下一次跟进时机。心跳到点跟进。
+  - `fixed`：整理话题片段时发现，但只需固定记录；心跳不执行。
+  - `scheduled`：普通对话里 AI 用 `project_schedule` 自主创建的定时项目；`due_at` 保存执行时间，有独立定时器。
+- 话题的所有项目会写进新 segment 的 `<system-memory>`（`## Projects`），`get-topic-do` 也返回同一份项目列表。
+- 默认心跳周期：上一次心跳或用户任务完成后 **50 分钟**；每轮普通 `/api/chat` 在 finally 里调用 `heartbeat.noteActivity()` 重排。
 - 状态持久化在 `conversation.db` 的 `conversation_meta`，key 为 `heartbeat`；重启后继续。
-- 心跳使用独立的 `heartbeatPool`，上下文为空，不写主对话；只保留文件/工作区改动和任务表变化。
+- 心跳使用独立的 `heartbeatPool`，上下文为空，不写主对话；只保留文件/工作区改动和项目变化。
 - 每次心跳：
-  1. 读取 `checkedAt`（上一轮心跳开始时间；没有则退回 `lastAt` 或 50 分钟前）到现在的所有新用户/助手消息，按原话题整理成 delta；
-  2. 需要持续跟进的事项用 `heartbeat_task_add` 加到对应话题的 `topic_tasks`；一次性问答、已完成事项不加；
-  3. 用 `heartbeat_tasks` 重新读取**所有话题**的任务列表，按 `position` 顺序跟进；
-  4. `heartbeat_task_update` 标记 `in_progress` / `done` / `blocked` / `cancelled`；done 必须有验证结果，blocked 必须写具体阻塞；
-  5. 成功后才把 `checkedAt` 推到本轮开始时间；失败不推进，下轮重试。
-- 任务状态：`pending`、`in_progress`、`done`、`blocked`、`cancelled`。`pending`/`in_progress` 是活动队列，`blocked` 单列，不自动重试；`done`/`cancelled` 默认不显示。
-- 旧的 `heartbeat_time` / `heartbeat_break` 和“把离目标最近的一次心跳移到目标时间”的逻辑已移除；不再读取 `~/.kolorbot/agent/HEARTBEAT.md`。
+  1. 用 `project_list`（内部 `formatTopicProjects`）读取所有话题项目及跟进时机；
+  2. 只挑出 `kind="followup"`、活动状态且 `follow_up_at <= now` 的项目，按到期时间再按 `position` 排序；
+  3. 依次实际执行；需要上下文时先 `get-topic-do`；
+  4. 用 `project_update` 标记 `done` / `blocked`；需要下次再跟进的项目设置新的 `follow_up_at`；
+  5. 心跳不创建项目；固定项目只作参考，定时项目有自己的定时器，心跳不执行。
+- 项目状态：`pending`、`in_progress`、`done`、`blocked`、`cancelled`。`pending`/`in_progress` 是活动状态，`blocked` 单列，不自动重试；`done`/`cancelled` 默认不显示。
+- 旧的 `heartbeat_task_*` 工具、消息 delta 扫描和 `heartbeat_time` / `heartbeat_break` 已移除；不再读取 `~/.kolorbot/agent/HEARTBEAT.md`。
 
-### 3.4.2 定时任务
+### 3.4.2 定时项目
 
-- `topic_tasks.kind = 'scheduled'`，`due_at` 保存一次性本地时间对应的 ISO；普通跟进任务是 `kind = 'followup'`。
-- AI 用 `heartbeat_task_schedule({ topic, title, detail, date?, time })` 创建；`date` 省略时今天，时间已过则明天。
-- `ScheduledTaskScheduler` 独立定时器，到点把任务标 `in_progress`，用 `scheduledPool` 只执行该任务；agent 必须回写 `done` / `blocked`，没回写则自动标 blocked。
-- 与普通心跳冲突时定时任务优先：心跳在 `hasDueTask(60s)` 或定时任务 `isRunning()` 时直接让路；定时任务发现心跳在跑则 1 分钟后重试。
-- 服务重启时把残留的 `in_progress` 定时任务标 blocked，避免永久卡住。
-- 任务页「任务」按话题列出所有任务（含 done/cancelled），点话题看全部任务，可手动删除；删除会刷新定时器。
+- `topic_tasks.kind = 'scheduled'`，`due_at` 保存一次性本地时间对应的 ISO。
+- AI 用 `project_schedule({ topic, name, content, date?, time })` 创建；`date` 省略时今天，时间已过则明天。
+- `ScheduledTaskScheduler` 独立定时器，到点把项目标 `in_progress`，用 `scheduledPool` 只执行该项目；agent 必须回写 `done` / `blocked`，没回写则自动标 blocked。
+- 与普通心跳冲突时定时项目优先：心跳在 `hasDueTask(60s)` 或定时项目 `isRunning()` 时直接让路；定时项目发现心跳在跑则 1 分钟后重试。
+- 服务重启时把残留的 `in_progress` 定时项目标 blocked，避免永久卡住。
+- 项目页「项目」按话题列出所有项目（含 done/cancelled），点话题看全部项目，可手动删除；删除会刷新定时器。
 
 ### 3.5 技能与 Do（`kolorbot-skills`）
 
@@ -216,7 +223,7 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 
 - 侧栏：
   - 顶部 KolorBot logo；
-  - 导航顺序：**agent 卡片、对话、模型、任务、历史、技能**，没有分割线；
+  - 导航顺序：**agent 卡片、对话、模型、项目、历史、技能**，没有分割线；
   - **agent 卡片**在侧栏最上面、对话上方：左侧圆形头像（来自 AI.md `head-image`，缺失显示名字首字），右侧名字；整张卡片可点击进入 Agent 页；
 - Agent 识别：
   - 名字来自 AI.md 第一行 `# 名字`；
@@ -258,8 +265,8 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 - 打包前需要把源码 `packages/kolorbot-web/public` 和 `inner/` 复制到 `staging/`；当前构建脚本会读取 `staging/public`。
 - 当前 release：
   - 版本 0.4.0
-  - 大小 136,420,352 bytes
-  - SHA256 `35155790D5B018068A48C4A29BA8A81492522EE5052ED654E96EA0ACAEA82702`
+  - 大小 136,421,888 bytes
+  - SHA256 `D6F11225B17751835B22992F0C9FAE0DCEC421FBEA5C1268F0A0D02DF8E1F900`
 - 运行中的 `KolorBotMain.exe` 会锁住输出文件；打包前先关闭旧进程，或先改名旧 exe 再构建。
 - 未显式指定端口时，CLI、release 和 `restart.cmd` 都按 **3399 → 3420 → 随机** 选择；显式 `--port` / `KOLOR_WEB_PORT` 不回退。
 
@@ -312,10 +319,10 @@ Electron 桌面端原在仓库外 `D:\code\kolorbot_windows_desktop`，已按要
 | PUT | `/api/model` | 切换当前模型 |
 | GET | `/api/conversation` | 当前单对话的 topics / segments / messages |
 | GET/PUT | `/api/memory` | AI.md + 旧日记兼容数据；PUT 切换自动整理（UI 已不用） |
-| GET | `/api/heartbeat` | 心跳 nextAt / lastAt / checkedAt / scheduledNextAt / 活动任务 |
-| GET | `/api/tasks` | 有任务的话题及任务计数 |
-| GET | `/api/topics/:slug/tasks` | 某话题的全部任务 |
-| DELETE | `/api/tasks/:id` | 手动删除一条任务（并刷新定时器） |
+| GET | `/api/heartbeat` | 心跳 nextAt / lastAt / checkedAt / scheduledNextAt / 活动项目 |
+| GET | `/api/projects` | 有项目的话题及项目计数 |
+| GET | `/api/topics/:slug/projects` | 某话题的全部项目 |
+| DELETE | `/api/projects/:id` | 手动删除一个项目（并刷新定时器） |
 | GET | `/api/agent` | Agent 名字、头像路径、`avatarUrl` |
 | GET | `/api/agent/avatar` | 读取 AI.md 指向的本地头像文件 |
 | GET | `/api/calendar` | 所有话题合并后的对话日历 |
@@ -364,12 +371,12 @@ npm run web       # 默认尝试 3399 -> 3420 -> 随机
 当前测试：
 
 ```text
-pnpm test  ✅ 144/144
+pnpm test  ✅ 142/142
   kolorbot-agent-loop 61
   kolorbot-conversation 8
   kolorbot-skills     9
   kolorbot-memory     11
-  kolorbot-web        55
+  kolorbot-web        53
 ```
 
 UI 没有自动化浏览器测试。改 `public/app.js` 后至少手测：发送/流式、话题切换、刷新重连、取消、滚动、Markdown、agent 卡片、指令补全、设定页。
@@ -395,7 +402,7 @@ UI 没有自动化浏览器测试。改 `public/app.js` 后至少手测：发送
 17. **`--host 0.0.0.0` 会暴露无鉴权 UI**。
 18. **静态资源必须进 `STATIC_FILES`**；只放 public 不会自动可访问。
 19. **打包前关掉运行中的 exe**，否则 copyfile EBUSY。
-20. **测试数不要写回旧值**：当前 144（conversation 8；memory 11；agent-loop 61；web 55）。
+20. **测试数不要写回旧值**：当前 142（conversation 8；memory 11；agent-loop 61；web 53）。
 
 ## 8. 已知限制 / 可以继续做
 
@@ -409,7 +416,7 @@ UI 没有自动化浏览器测试。改 `public/app.js` 后至少手测：发送
 - AI.md/头像没有在线编辑器；Agent 页只显示名字和大小，更新走 `/self-md-*` 或手动编辑。
 - 头像没有裁剪、上传、缓存失效策略；`/api/agent/avatar` 每次 `no-store` 读取。
 - 没有会话列表/搜索/新建；只有一条对话。
-- 定时任务功能已彻底移除。
+- 旧的独立 scheduler / 多任务调度已彻底移除；项目内置一次性定时器只服务 `scheduled` 项目。
 
 ## 9. 新对话怎么开始
 
@@ -426,10 +433,10 @@ pnpm build
 pnpm test
 
 当前状态（2026-11-21）：
-- 单对话 + 话题驱动，只有一条 conversation.db；没有 scheduler/定时任务。
+- 单对话 + 话题驱动，只有一条 conversation.db；没有独立 scheduler 守护进程，定时项目由内置调度器处理。
 - 模型只来自「模型」页的 OpenAI Chat Completions 提供商；没有内置默认模型。
-- 侧栏是 agent 卡片 / 对话 / 模型 / 任务 / 历史 / 技能，没有分割线；agent 卡片整张可点击，不再有 ⋯ 菜单。
-- 任务页按话题列出有任务的话题，点进去看全部任务并手动删除；定时任务在列表里带 dueAt。
+- 侧栏是 agent 卡片 / 对话 / 模型 / 项目 / 历史 / 技能，没有分割线；agent 卡片整张可点击，不再有 ⋯ 菜单。
+- 项目页按话题列出有项目的话题，点进去看全部项目并手动删除；项目分心跳跟进、固定、定时三类。
 - 对话页标题不再显示历史图标；历史从侧栏「历史」进入。
 - 对话轮询不会强制滚到底；标题下只显示相对时间。
 - Agent 页只显示设定（名字 + AI.md 大小）；不再有 AI.md 预览或运行环境区块。页面 key/hash 是 `agent`。
@@ -438,7 +445,7 @@ pnpm test
 - 新记忆文件：agent/memory/<slug>.md 话题主文件 + memory/segment/<YYYY-MM-DD-HH-mm>.md 记录；write_topic_note 只在整理任务启用。
 - 默认端口：3399 → 3420 → 随机；显式 --port / KOLOR_WEB_PORT 不回退。
 - Electron 桌面端已删除，暂停使用。
-- 测试 144/144；release SHA256 35155790D5B018068A48C4A29BA8A81492522EE5052ED654E96EA0ACAEA82702。
+- 测试 142/142；release SHA256 D6F11225B17751835B22992F0C9FAE0DCEC421FBEA5C1268F0A0D02DF8E1F900。
 - 代码已推送到 https://github.com/zhaopingxiao/KolorBot.git。
 ```
 
@@ -451,9 +458,9 @@ pnpm test
 | `packages/kolorbot-conversation/src/store.ts` | 单对话 SQLite：topics/segments/messages/topic_tasks |
 | `packages/kolorbot-skills/src/skills.ts` | 技能发现、签名、注入 |
 | `packages/kolorbot-web/src/do-skills.ts` | `do.mjs` 加载、命令注册、`<skill_id>_do` 工具 |
-| `packages/kolorbot-web/src/heartbeat.ts` | 持久化 50 分钟心跳调度、checkedAt 游标 |
-| `packages/kolorbot-web/src/heartbeat-tasks.ts` | 话题任务列表、增量对话格式化、任务增改工具 |
-| `packages/kolorbot-web/src/task-scheduler.ts` | 定时任务独立定时器、与心跳的优先级协调 |
+| `packages/kolorbot-web/src/heartbeat.ts` | 持久化 50 分钟心跳调度、最近检查时间 |
+| `packages/kolorbot-web/src/topic-projects.ts` | 项目列表/记忆注入、项目增改工具、到期筛选 |
+| `packages/kolorbot-web/src/task-scheduler.ts` | 定时项目独立定时器、与心跳的优先级协调 |
 | `packages/kolorbot-memory/src/memory.ts` | AI.md 解析、时间戳话题记忆、注入块、设定命令 |
 | `packages/kolorbot-web/src/server.ts` | HTTP/SSE/API、AgentPool、RunBroker、静态资源、avatar |
 | `packages/kolorbot-web/src/port.ts` | 端口可用性探测与回退 |

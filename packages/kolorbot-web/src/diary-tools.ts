@@ -11,6 +11,7 @@ import {
   writeSegmentMemoryFile,
   writeTopicMainMemory,
 } from 'kolorbot-memory';
+import { formatTopicProjectsForMemory } from './topic-projects.js';
 
 export interface DiaryToolsOptions {
   store: ConversationStore;
@@ -113,7 +114,7 @@ export function createDiaryTools(options: DiaryToolsOptions): ToolDefinition[] {
     {
       name: 'get-topic-do',
       description:
-        'Read one topic main file (agent/memory/<slug>.md) and the ten latest segment files involving that topic or having it as the primary topic. Requires the topic slug.',
+        'Read one topic main file (agent/memory/<slug>.md), its projects, and the ten latest segment files involving that topic or having it as the primary topic. Requires the topic slug.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -138,6 +139,8 @@ export function createDiaryTools(options: DiaryToolsOptions): ToolDefinition[] {
           .sort((left, right) => right.startedAt.localeCompare(left.startedAt))
           .slice(0, 10);
         const lines = [`## Topic: ${topic.name} (${topic.slug})`, '', main === '' ? '(no main file)' : main];
+        const projects = formatTopicProjectsForMemory(options.store, slug);
+        lines.push('', '## Projects', '', projects === '' ? 'No projects.' : projects);
         const found = segments
           .map((segment) => ({ segment, content: segmentFileContent(options.workspace, segment) }))
           .filter((entry): entry is { segment: Segment; content: string } => entry.content !== undefined);

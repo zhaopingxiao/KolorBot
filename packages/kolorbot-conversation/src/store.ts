@@ -50,6 +50,7 @@ interface TaskRow {
   detail: string;
   status: string;
   position: number;
+  follow_up_at: string | null;
   due_at: string | null;
   source_message_id: string | null;
   created_at: string;
@@ -67,7 +68,7 @@ const TASK_STATUSES: readonly TopicTaskStatus[] = [
   'blocked',
   'cancelled',
 ];
-const TASK_KINDS: readonly TopicTaskKind[] = ['followup', 'scheduled'];
+const TASK_KINDS: readonly TopicTaskKind[] = ['followup', 'fixed', 'scheduled'];
 
 /**
  * Single-conversation storage: topics, topic visits (segments) and messages.
@@ -138,6 +139,7 @@ export class ConversationStore {
         detail TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL DEFAULT 'pending',
         position INTEGER NOT NULL,
+        follow_up_at TEXT,
         due_at TEXT,
         source_message_id TEXT,
         created_at TEXT NOT NULL,
@@ -170,6 +172,12 @@ export class ConversationStore {
     }
     if (!taskColumns.some((column) => column.name === 'due_at')) {
       this.#db.exec('ALTER TABLE topic_tasks ADD COLUMN due_at TEXT');
+    }
+    if (!taskColumns.some((column) => column.name === 'follow_up_at')) {
+      this.#db.exec('ALTER TABLE topic_tasks ADD COLUMN follow_up_at TEXT');
+      this.#db.exec(
+        "UPDATE topic_tasks SET follow_up_at = created_at WHERE kind = 'followup' AND follow_up_at IS NULL",
+      );
     }
   }
 
@@ -463,6 +471,7 @@ export class ConversationStore {
     detail?: string;
     sourceMessageId?: string;
     kind?: TopicTaskKind;
+    followUpAt?: string;
     dueAt?: string;
   }): TopicTask {
     const topic = this.topic(input.topicSlug);
@@ -471,6 +480,7 @@ export class ConversationStore {
     const title = normalizeTaskTitle(input.title);
     const detail = normalizeTaskDetail(input.detail);
     const dueAt = normalizeTaskDueAt(input.dueAt, kind);
+    const followUpAt = normalizeTaskFollowUpAt(input.followUpAt, kind);
     const next = this.#db
       .prepare('SELECT COALESCE(MAX(position), 0) + 1 AS next FROM topic_tasks')
       .get() as unknown as { next?: number } | undefined;
@@ -481,8 +491,8 @@ export class ConversationStore {
     this.#db
       .prepare(
         `INSERT INTO topic_tasks
-          (id, topic_slug, kind, title, detail, status, position, due_at, source_message_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
+          (id, topic_slug, kind, title, detail, status, position, follow_up_at, due_at, source_message_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -491,6 +501,7 @@ export class ConversationStore {
         title,
         detail,
         position,
+        followUpAt,
         dueAt,
         sourceMessageId === undefined || sourceMessageId === '' ? null : sourceMessageId,
         now,
@@ -501,19 +512,41 @@ export class ConversationStore {
 
   updateTopicTask(
     id: string,
-    patch: { title?: string; detail?: string; status?: TopicTaskStatus },
+    patch: {
+      title?: string;
+      detail?: string;
+      status?: TopicTaskStatus;
+      followUpAt?: string;
+      dueAt?: string;
+    },
   ): TopicTask | undefined {
     const current = this.topicTask(id);
     if (current === undefined) return undefined;
     const title = patch.title === undefined ? current.title : normalizeTaskTitle(patch.title);
     const detail = patch.detail === undefined ? current.detail : normalizeTaskDetail(patch.detail);
     const status = patch.status === undefined ? current.status : normalizeTaskStatus(patch.status);
-    if (title === current.title && detail === current.detail && status === current.status) {
+    const followUpAt =
+      patch.followUpAt === undefined
+        ? (current.followUpAt ?? null)
+        : normalizeTaskFollowUpAt(patch.followUpAt, current.kind);
+    const dueAt =
+      patch.dueAt === undefined
+        ? (current.dueAt ?? null)
+        : normalizeTaskDueAt(patch.dueAt, current.kind);
+    if (
+      title === current.title &&
+      detail === current.detail &&
+      status === current.status &&
+      followUpAt === (current.followUpAt ?? null) &&
+      dueAt === (current.dueAt ?? null)
+    ) {
       return current;
     }
     this.#db
-      .prepare('UPDATE topic_tasks SET title = ?, detail = ?, status = ?, updated_at = ? WHERE id = ?')
-      .run(title, detail, status, new Date().toISOString(), id);
+      .prepare(
+        'UPDATE topic_tasks SET title = ?, detail = ?, status = ?, follow_up_at = ?, due_at = ?, updated_at = ? WHERE id = ?',
+      )
+      .run(title, detail, status, followUpAt, dueAt, new Date().toISOString(), id);
     return this.topicTask(id);
   }
 
@@ -646,6 +679,7 @@ function toTask(row: TaskRow): TopicTask {
     detail: row.detail,
     status: normalizeTaskStatus(row.status),
     position: Number(row.position),
+    ...(row.follow_up_at === null ? {} : { followUpAt: row.follow_up_at }),
     ...(row.due_at === null ? {} : { dueAt: row.due_at }),
     ...(row.source_message_id === null ? {} : { sourceMessageId: row.source_message_id }),
     createdAt: row.created_at,
@@ -668,6 +702,22 @@ function normalizeTaskDueAt(value: string | undefined, kind: TopicTaskKind): str
   const date = new Date(raw);
   if (Number.isNaN(date.getTime())) {
     throw new KolorStateError('task dueAt must be a valid ISO timestamp');
+  }
+  return date.toISOString();
+}
+
+function normalizeTaskFollowUpAt(
+  value: string | undefined,
+  kind: TopicTaskKind,
+): string | null {
+  if (kind !== 'followup') return null;
+  const raw = value?.trim();
+  if (raw === undefined || raw === '') {
+    throw new KolorStateError('a follow-up project needs followUpAt');
+  }
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) {
+    throw new KolorStateError('project followUpAt must be a valid ISO timestamp');
   }
   return date.toISOString();
 }

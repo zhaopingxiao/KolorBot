@@ -35,9 +35,9 @@
             <span>模型</span>
           </button>
 
-          <button class="nav-item" data-page="tasks">
+          <button class="nav-item" data-page="projects">
             <img class="nav-icon" src="/icons/task.svg" alt="" width="18" height="18" />
-            <span>任务</span>
+            <span>项目</span>
           </button>
           <button class="nav-item" data-page="topics">
             <img class="nav-icon" src="/icons/history.svg" alt="" width="18" height="18" />
@@ -107,19 +107,19 @@
           </div>
         </section>
 
-        <section id="page-tasks" class="page hidden">
+        <section id="page-projects" class="page hidden">
           <div class="page-inner">
             <p class="page-lead">
-              按话题查看所有跟进任务和定时任务。定时任务有独立定时器，普通心跳不会提前执行。
+              按话题查看心跳跟进项目、固定项目和定时项目。定时项目有独立定时器，心跳不会提前执行。
             </p>
-            <div id="task-topics-view">
-              <div id="task-topics" class="list"></div>
+            <div id="project-topics-view">
+              <div id="project-topics" class="list"></div>
             </div>
-            <div id="task-topic-view" class="hidden">
-              <button id="task-back" class="text-button topic-back">← 所有话题</button>
-              <h2 id="task-topic-title" class="topic-page-title"></h2>
-              <p id="task-topic-meta" class="page-lead"></p>
-              <div id="task-topic-list" class="list"></div>
+            <div id="project-topic-view" class="hidden">
+              <button id="project-back" class="text-button topic-back">← 所有话题</button>
+              <h2 id="project-topic-title" class="topic-page-title"></h2>
+              <p id="project-topic-meta" class="page-lead"></p>
+              <div id="project-topic-list" class="list"></div>
             </div>
           </div>
         </section>

@@ -56,9 +56,12 @@ test('builds topic memory and last-message blocks', () => {
     persona: '温柔',
     topicName: 'Remotion',
     topicContent: '项目在 workspace/remotion-project',
+    projects: '- [task_1] 心跳跟进 · pending\n  检查渲染',
   });
   assert.match(memory, /^<system-memory>/);
   assert.ok(memory.indexOf('## AI self (AI.md)') < memory.indexOf('## Topic: Remotion'));
+  assert.ok(memory.indexOf('## Topic: Remotion') < memory.indexOf('## Projects'));
+  assert.match(memory, /检查渲染/);
   assert.equal(memory.includes('Latest record'), false);
   const last = formatLastMessageBlock([
     { role: 'user', content: '上一句' },

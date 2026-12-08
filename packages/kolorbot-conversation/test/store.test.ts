@@ -124,12 +124,15 @@ test('stores ordered follow-up tasks per topic and persists their status', () =>
   const secondTopic = store.ensureTopic('Workspace', 'workspace-environment');
   const first = store.addTopicTask({
     topicSlug: firstTopic.slug,
+    kind: 'followup',
+    followUpAt: '2026-12-08T01:00:00.000Z',
     title: '检查评论点赞',
     detail: '过 30 分钟回读一次',
     sourceMessageId: 'msg_1',
   });
   const second = store.addTopicTask({
     topicSlug: secondTopic.slug,
+    kind: 'fixed',
     title: '清理临时目录',
   });
   assert.deepEqual(
@@ -174,7 +177,12 @@ test('stores scheduled tasks separately and deletes them', () => {
   const { store, dir } = tempStore();
   try {
     const topic = store.ensureTopic('Bilibili', 'bilibili-mcp');
-    const followup = store.addTopicTask({ topicSlug: topic.slug, title: '等评论' });
+    const followup = store.addTopicTask({
+      topicSlug: topic.slug,
+      kind: 'followup',
+      followUpAt: '2026-12-07T01:30:00.000Z',
+      title: '等评论',
+    });
     const scheduled = store.addTopicTask({
       topicSlug: topic.slug,
       kind: 'scheduled',

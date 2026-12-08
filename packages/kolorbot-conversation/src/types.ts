@@ -37,25 +37,34 @@ export interface StoredMessage {
   createdAt: string;
 }
 
-/** Lifecycle of a follow-up task attached to one topic. */
+/** Lifecycle of a project attached to one topic. */
 export type TopicTaskStatus = 'pending' | 'in_progress' | 'done' | 'blocked' | 'cancelled';
 
-/** Follow-up tasks are driven by heartbeats; scheduled tasks have their own timer. */
-export type TopicTaskKind = 'followup' | 'scheduled';
+/**
+ * Project kinds:
+ * - followup: discovered while organizing a segment; heartbeat follows it at `followUpAt`.
+ * - fixed: discovered while organizing a segment; reference only.
+ * - scheduled: created by an AI tool; one-shot timer at `dueAt`.
+ */
+export type TopicTaskKind = 'followup' | 'fixed' | 'scheduled';
 
-/** A follow-up task that belongs to a topic and is followed in `position` order. */
+/** A project that belongs to a topic. Internal table name remains `topic_tasks`. */
 export interface TopicTask {
   id: string;
   topicSlug: string;
   kind: TopicTaskKind;
+  /** Project name. */
   title: string;
+  /** Main project content. */
   detail: string;
   status: TopicTaskStatus;
   /** Global append order; lower positions are followed first. */
   position: number;
-  /** Absolute due time for scheduled tasks, ISO 8601. */
+  /** Next heartbeat follow-up time for `followup` projects. */
+  followUpAt?: string;
+  /** Absolute due time for `scheduled` projects, ISO 8601. */
   dueAt?: string;
-  /** Message that introduced the task, when known. */
+  /** Message that introduced the project, when known. */
   sourceMessageId?: string;
   createdAt: string;
   updatedAt: string;
@@ -64,7 +73,7 @@ export interface TopicTask {
 export interface ListTopicTasksOptions {
   topicSlug?: string;
   kind?: TopicTaskKind;
-  /** Include done and cancelled tasks. Defaults to false. */
+  /** Include done and cancelled projects. Defaults to false. */
   includeDone?: boolean;
 }
 

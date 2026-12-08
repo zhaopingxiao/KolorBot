@@ -463,13 +463,16 @@ export interface TopicMemoryInput {
   persona: string;
   topicName: string;
   topicContent: string;
+  /** Projects of the primary topic, already formatted. */
+  projects?: string;
 }
 
-/** `<system-memory>` for a new segment: AI.md + the primary topic main file. */
+/** `<system-memory>` for a new segment: AI.md + topic main file + projects. */
 export function formatTopicMemoryBlock(input: TopicMemoryInput): string {
   const persona = input.persona.trim();
   const topic = input.topicContent.trim();
-  if (persona === '' && topic === '') return '';
+  const projects = (input.projects ?? '').trim();
+  if (persona === '' && topic === '' && projects === '') return '';
   const sections: string[] = ['<system-memory>'];
   const push = (heading: string, body: string): void => {
     if (sections.length > 1) sections.push('');
@@ -477,6 +480,7 @@ export function formatTopicMemoryBlock(input: TopicMemoryInput): string {
   };
   if (persona !== '') push('## AI self (AI.md)', clipSelf(persona));
   if (topic !== '') push(`## Topic: ${input.topicName}`, topic);
+  if (projects !== '') push('## Projects', projects);
   sections.push('</system-memory>');
   return sections.join('\n');
 }
@@ -762,6 +766,8 @@ export function buildTopicDiaryMessage(
     `- get-topic-do({ slug: "${slug}" }): read this topic's main file and its ten latest segment files first.`,
     '- get-topic-list(): list every topic; the primary topic of this segment is marked (current).',
     '- write_topic_note({ content, topics }): content is the segment record; topics is an array of { slug, main } for the primary topic and every other topic this segment actually touches. Each main is the FULL updated topic main file. The server writes memory/segment/<timestamp>.md and records all topics on the segment.',
+    '- project_add({ topic, kind, name, content, follow_up_at }): record a project discovered in this segment. kind="followup" needs follow_up_at (next heartbeat follow-up time); kind="fixed" is reference-only. Use the project name and main content, not the raw transcript.',
+    '- project_list(): read existing projects so you do not duplicate one.',
     '',
   ];
   if (segments.length === 0) {
@@ -788,7 +794,8 @@ export function buildTopicDiaryMessage(
     '5. The server records all topic slugs on the segment, but the UI and get-topic-list continue to show the primary topic only.',
     '6. The output file is memory/segment/<YYYY-MM-DD-HH-mm>.md; its timestamp is the last message completion time, not the organization time.',
     '7. Do not use write_file for memory. The tool owns the directory, filename, segment topics and topic main updates.',
-    '8. If there is genuinely no new content, reply "No new content." and do not invent files or facts.',
+    '8. Project discovery: after reading the transcript, extract durable projects from this segment. If a project needs recurring follow-up or a future check, call project_add with kind="followup" and a concrete follow_up_at; otherwise call project_add with kind="fixed". Use the topic that owns the project. Do not create projects for one-off Q&A or already-finished work, and do not duplicate an existing project.',
+    '9. If there is genuinely no new content, reply "No new content." and do not invent files, facts or projects.',
     `Context date: ${date}.`,
   );
   return lines.join('\n');
