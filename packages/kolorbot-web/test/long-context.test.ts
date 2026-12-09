@@ -82,3 +82,35 @@ test('on a new day starts from yesterday rounds and yesterday compressed summari
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
+
+test('after /clear the context contains only the latest twenty summaries', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kolorbot-long-clear-'));
+  const store = new ConversationStore({ path: join(dir, 'conversation.db') });
+  try {
+    const topic = store.ensureTopic('Conversation', 'conversation');
+    const segment = store.startSegment(topic.slug);
+    for (let index = 1; index <= 25; index += 1) {
+      store.appendMessages(segment.id, [
+        { role: 'user', content: `visible ${index}` },
+        { role: 'assistant', content: `answer ${index}`, toolCalls: [] },
+      ]);
+      store.upsertRoundSummary({
+        roundIndex: index,
+        dayKey: '2026-12-08',
+        summary: `kept summary ${index}`,
+      });
+    }
+    store.clearFullRoundsKeepSummaries(20);
+    const context = buildLongContext(store, 'AI persona');
+    assert.equal(context.length, 1);
+    assert.equal(context[0]?.role, 'user');
+    const text = String(context[0]?.content);
+    assert.match(text, /kept summary 6/);
+    assert.match(text, /kept summary 25/);
+    assert.equal(text.includes('kept summary 5'), false);
+    assert.equal(text.includes('visible 1'), false);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});

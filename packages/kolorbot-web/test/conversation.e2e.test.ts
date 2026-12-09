@@ -704,6 +704,27 @@ test('serves round summaries on the task endpoint', async (t) => {
   assert.match(data.summaries[0]?.summary ?? '', /introduceself/);
 });
 
+test('clears the conversation but keeps the twenty newest summaries', async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  const { app } = await tempApp(t, model.url);
+  for (let index = 1; index <= 25; index += 1) {
+    app.store.store.upsertRoundSummary({
+      roundIndex: index,
+      dayKey: '2026-12-08',
+      summary: `summary ${index}`,
+    });
+  }
+  const response = await fetch(`${app.url}/api/clear`, { method: 'POST' });
+  assert.equal(response.status, 200);
+  const result = (await response.json()) as { kept: number; removed: number };
+  assert.equal(result.kept, 20);
+  assert.equal(result.removed, 5);
+  const view = await conversation(app);
+  assert.deepEqual(view.messages, []);
+  assert.equal(app.store.store.listRoundSummaries().length, 20);
+});
+
 test('serves and clears markdown notifications', async (t) => {
   const model = await startModel();
   t.after(async () => model.close());

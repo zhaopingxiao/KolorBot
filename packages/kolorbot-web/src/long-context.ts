@@ -47,6 +47,20 @@ function summaryLines(summaries: readonly RoundSummary[]): string[] {
   );
 }
 
+/** Merge summary groups in order, keeping one entry per round. */
+function mergeSummaries(...groups: ReadonlyArray<readonly RoundSummary[]>): RoundSummary[] {
+  const seen = new Set<number>();
+  const merged: RoundSummary[] = [];
+  for (const group of groups) {
+    for (const summary of group) {
+      if (seen.has(summary.roundIndex)) continue;
+      seen.add(summary.roundIndex);
+      merged.push(summary);
+    }
+  }
+  return merged.sort((left, right) => left.roundIndex - right.roundIndex);
+}
+
 /**
  * Build the model context: AI persona + compressed summaries at the very top,
  * followed by the latest full rounds.
@@ -67,6 +81,11 @@ export function buildLongContext(
   const yesterday = yesterdayKey(now);
   const lastRoundDay = rounds.at(-1)?.dayKey;
   const firstRequestToday = lastRoundDay !== undefined && lastRoundDay < today;
+  const clearBaseRound = Number(store.meta('clearBaseRound') ?? '0');
+  const clearedBaseline =
+    Number.isFinite(clearBaseRound) && clearBaseRound > 0
+      ? summaries.filter((summary) => summary.roundIndex <= clearBaseRound)
+      : [];
 
   let dayStartRound = Number(store.meta('longContextStartRound') ?? '0');
   if (store.meta('longContextDay') !== today) {
@@ -90,9 +109,12 @@ export function buildLongContext(
   let compressed: RoundSummary[];
   if (firstRequestToday) {
     fullRounds = rounds.filter((round) => round.dayKey === yesterday).slice(-MAX_FULL_ROUNDS);
-    compressed = summaries
-      .filter((summary) => summary.compressedAt !== undefined && summary.dayKey === yesterday)
-      .slice(-MAX_YESTERDAY_SUMMARIES);
+    compressed = mergeSummaries(
+      clearedBaseline,
+      summaries
+        .filter((summary) => summary.compressedAt !== undefined && summary.dayKey === yesterday)
+        .slice(-MAX_YESTERDAY_SUMMARIES),
+    );
   } else {
     fullRounds = rounds
       .filter((round) => round.index >= dayStartRound)
@@ -103,7 +125,7 @@ export function buildLongContext(
     const todayCompressed = summaries.filter(
       (summary) => summary.compressedAt !== undefined && summary.dayKey === today,
     );
-    compressed = [...yesterdayCompressed, ...todayCompressed];
+    compressed = mergeSummaries(clearedBaseline, yesterdayCompressed, todayCompressed);
   }
 
   const prompt: AgentMessage[] = [];

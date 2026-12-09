@@ -231,6 +231,35 @@ test('stores and searches round summaries', () => {
   }
 });
 
+test('clear keeps only the latest summaries and removes full messages', () => {
+  const { store, dir } = tempStore();
+  try {
+    const topic = store.ensureTopic('Conversation', 'conversation');
+    const segment = store.startSegment(topic.slug);
+    for (let index = 1; index <= 25; index += 1) {
+      store.appendMessages(segment.id, [
+        { role: 'user', content: `round ${index}` },
+        { role: 'assistant', content: `answer ${index}`, toolCalls: [] },
+      ]);
+      store.upsertRoundSummary({
+        roundIndex: index,
+        dayKey: '2026-12-08',
+        summary: `summary ${index}`,
+      });
+    }
+    const result = store.clearFullRoundsKeepSummaries(20);
+    assert.deepEqual(result, { kept: 20, removed: 5, baseRound: 25 });
+    assert.equal(store.listMessages().length, 0);
+    const summaries = store.listRoundSummaries();
+    assert.equal(summaries.length, 20);
+    assert.equal(summaries[0]?.roundIndex, 6);
+    assert.equal(summaries.at(-1)?.roundIndex, 25);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
 test('stores notifications newest first and clears them', () => {
   const { store, dir } = tempStore();
   try {

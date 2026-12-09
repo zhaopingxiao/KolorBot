@@ -1529,6 +1529,7 @@ async function attachLive(sessionId) {
 }
 
 const COMMAND_COMPLETIONS = [
+  { value: '/clear', description: '清空对话，只保留最新 20 条概括' },
   { value: '/self-md-update', description: '按当前对话更新设定' },
   { value: '/self-md-tell', description: '按后面的内容更新设定' },
 ];
@@ -1582,6 +1583,23 @@ async function sendMessage() {
   const input = $('#input');
   const text = input.value.trim();
   if (text === '') return;
+
+  if (text === '/clear') {
+    input.value = '';
+    input.style.height = 'auto';
+    hideCommandMenu();
+    try {
+      const result = await api('/api/clear', { method: 'POST' });
+      state.conversation = null;
+      state.live = null;
+      await loadConversation();
+      renderMessages(true);
+      toast(`已清空对话，保留 ${result?.kept ?? 0} 条概括`);
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+    return;
+  }
 
   // A turn is already running: queue this text instead of leaving it in the
   // box (pressing Enter again would accumulate the old text into the next send).

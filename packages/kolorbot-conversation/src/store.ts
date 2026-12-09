@@ -472,8 +472,45 @@ export class ConversationStore {
   clearMessages(): void {
     this.#db.exec('DELETE FROM messages; DELETE FROM segments; DELETE FROM round_summaries;');
     this.#db
+      .prepare(
+        "DELETE FROM conversation_meta WHERE key IN ('longContextDay', 'longContextStartRound', 'clearBaseRound')",
+      )
+      .run();
+  }
+
+  /**
+   * Clear all full rounds and the UI-visible transcript, keeping only the
+   * latest `limit` round summaries. The kept summaries become the baseline
+   * that future model contexts start from.
+   */
+  clearFullRoundsKeepSummaries(limit = 20): {
+    kept: number;
+    removed: number;
+    baseRound: number;
+  } {
+    const keep = Math.max(0, Math.trunc(limit));
+    const summaries = this.listRoundSummaries();
+    const kept = keep === 0 ? [] : summaries.slice(-keep);
+    const keptIndices = new Set(kept.map((summary) => summary.roundIndex));
+    this.#db.exec('DELETE FROM messages; DELETE FROM segments;');
+    if (keptIndices.size === 0) {
+      this.#db.exec('DELETE FROM round_summaries');
+    } else {
+      for (const summary of summaries) {
+        if (keptIndices.has(summary.roundIndex)) continue;
+        this.#db.prepare('DELETE FROM round_summaries WHERE round_index = ?').run(summary.roundIndex);
+      }
+    }
+    const baseRound = kept.at(-1)?.roundIndex ?? 0;
+    this.setMeta('clearBaseRound', String(baseRound));
+    this.#db
       .prepare("DELETE FROM conversation_meta WHERE key IN ('longContextDay', 'longContextStartRound')")
       .run();
+    return {
+      kept: kept.length,
+      removed: summaries.length - kept.length,
+      baseRound,
+    };
   }
 
   // ---------- topic tasks ----------
