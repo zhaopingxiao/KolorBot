@@ -262,7 +262,10 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       : { DEEPSEEK_API_KEY: config.apiKey, KOLOR_API_KEY: config.apiKey }),
   };
   const skillsRegistry = new SkillsRegistry({
-    roots: [{ source: 'user', path: config.userSkillsDir }],
+    roots: [
+      { source: 'user', path: config.userSkillsDir },
+      { source: 'builtin', path: config.builtinSkillsDir },
+    ],
     env: skillEnv,
   });
   const doSkills = await DoSkills.load(skillsRegistry, {
@@ -311,7 +314,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     kolorFrame: {
       root: config.frameRoot,
       skillsRoot: config.userSkillsDir,
-      extraSkillRoots: [],
+      extraSkillRoots: [config.builtinSkillsDir],
       background: backgroundTasks,
     },
     ...(options.logger === undefined ? {} : { logger: options.logger }),
@@ -352,7 +355,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     kolorFrame: {
       root: config.frameRoot,
       skillsRoot: config.userSkillsDir,
-      extraSkillRoots: [],
+      extraSkillRoots: [config.builtinSkillsDir],
     },
     ...(options.logger === undefined ? {} : { logger: options.logger }),
   });
@@ -384,7 +387,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     kolorFrame: {
       root: config.frameRoot,
       skillsRoot: config.userSkillsDir,
-      extraSkillRoots: [],
+      extraSkillRoots: [config.builtinSkillsDir],
     },
     ...(options.logger === undefined ? {} : { logger: options.logger }),
   });
@@ -409,7 +412,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     kolorFrame: {
       root: config.frameRoot,
       skillsRoot: config.userSkillsDir,
-      extraSkillRoots: [],
+      extraSkillRoots: [config.builtinSkillsDir],
     },
     ...(options.logger === undefined ? {} : { logger: options.logger }),
   });
@@ -954,7 +957,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         hasSettings: doSkills.hasSettings(skill.id),
         doCommands: doSkills.commandNames(skill.id),
       }));
-      const roots = (['user'] as const).map((source) => {
+      const roots = (['user', 'builtin'] as const).map((source) => {
         const root = skillsRegistry.roots.find((entry) => entry.source === source);
         return {
           source,
@@ -977,7 +980,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       sendJson(response, 200, {
         root: config.userSkillsDir,
         roots,
-        categories: [category('agent', 'Agent Skill', ['user'])],
+        categories: [category('agent', 'Agent Skill', ['user', 'builtin'])],
         signature: skillsRegistry.signature(),
         skills,
       });
