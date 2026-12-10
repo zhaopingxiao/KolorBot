@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { ConversationStore } from 'kolorbot-conversation';
-import { buildLongContext, compressOldRounds, localDayKey, splitRounds } from '../src/long-context.js';
+import { buildLongContext, compressOldRounds, localDayKey, splitRounds, trimSummariesIfNeeded } from '../src/long-context.js';
 
 test('keeps the persona and last ten rounds with compressed summaries on top', () => {
   const dir = mkdtempSync(join(tmpdir(), 'kolorbot-long-context-'));
@@ -109,6 +109,27 @@ test('after /clear the context contains only the latest twenty summaries', () =>
     assert.match(text, /kept summary 25/);
     assert.equal(text.includes('kept summary 5'), false);
     assert.equal(text.includes('visible 1'), false);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+test('trims summaries to twenty when the prompt summary section exceeds the limit', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kolorbot-long-trim-'));
+  const store = new ConversationStore({ path: join(dir, 'conversation.db') });
+  try {
+    for (let index = 1; index <= 25; index += 1) {
+      store.upsertRoundSummary({
+        roundIndex: index,
+        dayKey: '2026-12-10',
+        summary: 'x'.repeat(100),
+      });
+    }
+    assert.equal(trimSummariesIfNeeded(store, 500, 20), true);
+    const summaries = store.listRoundSummaries();
+    assert.equal(summaries.length, 20);
+    assert.equal(summaries[0]?.roundIndex, 6);
+    assert.equal(summaries.at(-1)?.roundIndex, 25);
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });

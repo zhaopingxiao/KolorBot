@@ -750,6 +750,19 @@ export class ConversationStore {
     this.#db.exec('DELETE FROM round_summaries');
   }
 
+  /** Keep only the newest `keep` summaries; full messages are untouched. */
+  trimRoundSummaries(keep = 20): { kept: number; removed: number } {
+    const limit = Math.max(0, Math.trunc(keep));
+    const summaries = this.listRoundSummaries();
+    const kept = limit === 0 ? [] : summaries.slice(-limit);
+    const keptIndices = new Set(kept.map((summary) => summary.roundIndex));
+    for (const summary of summaries) {
+      if (keptIndices.has(summary.roundIndex)) continue;
+      this.#db.prepare('DELETE FROM round_summaries WHERE round_index = ?').run(summary.roundIndex);
+    }
+    return { kept: kept.length, removed: summaries.length - kept.length };
+  }
+
   meta(key: string): string | undefined {
     const row = this.#db
       .prepare('SELECT value FROM conversation_meta WHERE key = ?')

@@ -6,7 +6,8 @@ import type {
 } from 'kolorbot-conversation';
 
 export const MAX_FULL_ROUNDS = 10;
-export const MAX_YESTERDAY_SUMMARIES = 20;
+export const MAX_SUMMARY_BYTES = 1024 * 1024;
+export const SUMMARY_KEEP = 20;
 
 export interface ConversationRound {
   index: number;
@@ -47,92 +48,50 @@ function summaryLines(summaries: readonly RoundSummary[]): string[] {
   );
 }
 
-/** Merge summary groups in order, keeping one entry per round. */
-function mergeSummaries(...groups: ReadonlyArray<readonly RoundSummary[]>): RoundSummary[] {
-  const seen = new Set<number>();
-  const merged: RoundSummary[] = [];
-  for (const group of groups) {
-    for (const summary of group) {
-      if (seen.has(summary.roundIndex)) continue;
-      seen.add(summary.roundIndex);
-      merged.push(summary);
-    }
-  }
-  return merged.sort((left, right) => left.roundIndex - right.roundIndex);
+export function summaryPromptBytes(summaries: readonly RoundSummary[]): number {
+  return Buffer.byteLength(summaryLines(summaries).join('\n'));
 }
 
 /**
- * Build the model context: AI persona + compressed summaries at the very top,
- * followed by the latest full rounds.
- *
- * On the first request of a new local day, full rounds and compressed
- * summaries are restricted to yesterday. During the day, recent rounds and
- * compressed summaries accumulate normally.
+ * When the summary section of the prompt exceeds 1 MiB, keep only the latest
+ * 20 summaries. This replaces the old "next day" eviction rule.
+ */
+export function trimSummariesIfNeeded(
+  store: ConversationStore,
+  maxBytes = MAX_SUMMARY_BYTES,
+  keep = SUMMARY_KEEP,
+): boolean {
+  const summaries = store.listRoundSummaries();
+  if (summaryPromptBytes(summaries) <= maxBytes) return false;
+  store.trimRoundSummaries(keep);
+  return true;
+}
+
+/**
+ * Build the model context: AI persona + all retained summaries at the very
+ * top, followed by the latest ten full rounds. Summaries are never evicted
+ * just because the local day changed; they are trimmed only when the summary
+ * section exceeds 1 MiB.
  */
 export function buildLongContext(
   store: ConversationStore,
   persona: string,
-  now: Date = new Date(),
+  _now: Date = new Date(),
 ): AgentMessage[] {
-  const messages = store.listMessages();
   const clearBaseRound = Number(store.meta('clearBaseRound') ?? '0');
   const offset = Number.isFinite(clearBaseRound) && clearBaseRound > 0 ? clearBaseRound : 0;
+  trimSummariesIfNeeded(store);
+  const messages = store.listMessages();
   const rounds = splitRounds(messages).map((round) => ({
     ...round,
     index: offset + round.index,
   }));
   const summaries = store.listRoundSummaries();
-  const today = localDayKey(now);
-  const yesterday = yesterdayKey(now);
-  const lastRoundDay = rounds.at(-1)?.dayKey;
-  const firstRequestToday = lastRoundDay !== undefined && lastRoundDay < today;
-  const clearedBaseline =
-    offset > 0 ? summaries.filter((summary) => summary.roundIndex <= offset) : [];
-
-  let dayStartRound = Number(store.meta('longContextStartRound') ?? '0');
-  if (store.meta('longContextDay') !== today) {
-    if (rounds.length === 0 || lastRoundDay === today) {
-      dayStartRound = offset + 1;
-    } else {
-      const yesterdayRounds = rounds.filter((round) => round.dayKey === yesterday);
-      dayStartRound =
-        yesterdayRounds.length === 0
-          ? rounds.length + offset + 1
-          : Math.max(
-              yesterdayRounds[0]?.index ?? offset + 1,
-              (yesterdayRounds.at(-1)?.index ?? offset + 1) - (MAX_FULL_ROUNDS - 1),
-            );
-    }
-    store.setMeta('longContextDay', today);
-    store.setMeta('longContextStartRound', String(dayStartRound));
-  }
-
-  let fullRounds: ConversationRound[];
-  let compressed: RoundSummary[];
-  if (firstRequestToday) {
-    fullRounds = rounds.filter((round) => round.dayKey === yesterday).slice(-MAX_FULL_ROUNDS);
-    compressed = mergeSummaries(
-      clearedBaseline,
-      summaries
-        .filter((summary) => summary.compressedAt !== undefined && summary.dayKey === yesterday)
-        .slice(-MAX_YESTERDAY_SUMMARIES),
-    );
-  } else {
-    fullRounds = rounds
-      .filter((round) => round.index >= dayStartRound)
-      .slice(-MAX_FULL_ROUNDS);
-    const yesterdayCompressed = summaries
-      .filter((summary) => summary.compressedAt !== undefined && summary.dayKey === yesterday)
-      .slice(-MAX_YESTERDAY_SUMMARIES);
-    const todayCompressed = summaries.filter(
-      (summary) => summary.compressedAt !== undefined && summary.dayKey === today,
-    );
-    compressed = mergeSummaries(clearedBaseline, yesterdayCompressed, todayCompressed);
-  }
+  const fullRounds = rounds.slice(-MAX_FULL_ROUNDS);
 
   const prompt: AgentMessage[] = [];
   const self = persona.trim();
-  const summaryText = summaryLines(compressed).join('\n');
+  const summaryText = summaryLines(summaries).join('\n');
   if (self !== '' || summaryText !== '') {
     const sections = ['<system-memory>'];
     if (self !== '') sections.push('## AI self (AI.md)', '', self);
@@ -147,6 +106,21 @@ export function buildLongContext(
     for (const stored of round.messages) prompt.push(stored.message);
   }
   return prompt;
+}
+
+/** Full stored messages for one round number (undefined when cleared/unknown). */
+export function roundByNumber(
+  store: ConversationStore,
+  roundIndex: number,
+): ConversationRound | undefined {
+  const base = Number(store.meta('clearBaseRound') ?? '0');
+  const offset = Number.isFinite(base) && base > 0 ? base : 0;
+  const local = Math.trunc(roundIndex) - offset;
+  if (!Number.isFinite(roundIndex) || local < 1) return undefined;
+  const rounds = splitRounds(store.listMessages());
+  const round = rounds[local - 1];
+  if (round === undefined) return undefined;
+  return { ...round, index: offset + round.index };
 }
 
 /** Mark every round older than the last `keep` full rounds as compressed. */

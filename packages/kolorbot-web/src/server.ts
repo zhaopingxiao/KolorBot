@@ -31,8 +31,9 @@ import {
   localDayKey,
   newTurnMessages,
   splitRounds,
+  trimSummariesIfNeeded,
 } from './long-context.js';
-import { createSearchTool } from './search-tool.js';
+import { createSearchTool, createRoundReaderTool } from './search-tool.js';
 import { ScheduledTaskScheduler } from './task-scheduler.js';
 import { DoSkills } from './do-skills.js';
 import {
@@ -133,7 +134,7 @@ const KOLOR_SYSTEM_PROMPT = [
   DEFAULT_SYSTEM_PROMPT,
   '',
   'This is one long conversation. There are no topics, segments, diaries, projects, heartbeat queues or scheduled projects. Earlier rounds may only exist as compressed summaries.',
-  'The context begins with the AI persona and compressed summaries, followed by the latest full rounds. If you do not remember something, call search-do({ query }) to search all stored round summaries.',
+  'The context begins with the AI persona and summaries, followed by the latest full rounds. If you do not remember something, call search-do({ query }) to search all stored round summaries; then call read-round({ round_index }) to read that round\'s complete user/assistant/tool dialogue.',
   'send_notification writes a Markdown message to the Notifications page when the user asks for a notification.',
   'Finish what you start: do not end a turn with a promise to do something later, and do not stop after a plan or a partial implementation. Keep calling tools and verifying until the task is actually done, then report briefly. Only stop early when you need information or permission from the user.',
 ].join('\n');
@@ -309,6 +310,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     toolsForSession: () => [
       ...doSkills.tools(),
       ...createSearchTool(store.store),
+      ...createRoundReaderTool(store.store),
       ...createNotificationTools(store.store, { source: 'chat' }),
     ],
     kolorFrame: {
@@ -1657,6 +1659,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         dayKey: localDayKey(new Date()),
         summary,
       });
+      trimSummariesIfNeeded(store.store);
       compressOldRounds(store.store);
     } catch (error) {
       options.logger?.(`round summary ${roundIndex} failed`, error);
