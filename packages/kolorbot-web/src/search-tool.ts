@@ -1,3 +1,4 @@
+import type { AgentMessage } from 'kolorbot-agent-loop';
 import type { ToolDefinition } from 'kolorbot-agent-loop';
 import type { ConversationStore, StoredMessage } from 'kolorbot-conversation';
 import { roundByNumber } from './long-context.js';
@@ -37,8 +38,7 @@ export function createSearchTool(store: ConversationStore): ToolDefinition[] {
   ];
 }
 
-function formatStored(message: StoredMessage): string[] {
-  const value = message.message;
+function formatMessage(value: AgentMessage): string[] {
   if (value.role === 'user') return ['### 用户', '', value.content];
   if (value.role === 'assistant') {
     const lines = ['### 助手', '', value.content.trim() === '' ? '(无文本)' : value.content];
@@ -56,6 +56,10 @@ function formatStored(message: StoredMessage): string[] {
     value.content,
     '```',
   ];
+}
+
+function formatStored(message: StoredMessage): string[] {
+  return formatMessage(message.message);
 }
 
 /** `read-round`: read the full stored dialogue of one round by number. */
@@ -82,10 +86,28 @@ export function createRoundReaderTool(store: ConversationStore): ToolDefinition[
         }
         const round = roundByNumber(store, roundIndex);
         if (round === undefined) {
+          const archived = store.archivedRound(roundIndex);
+          if (archived !== undefined && archived.length > 0) {
+            const summary = store.roundSummary(roundIndex);
+            const lines = [
+              `## 第 ${roundIndex} 轮 · ${summary?.dayKey ?? '已归档'}`,
+              '',
+              '（该轮完整对话已在 /clear 时移出当前对话，以下为归档内容。）',
+              '',
+            ];
+            for (const message of archived) lines.push(...formatMessage(message), '');
+            const text = lines.join('\n');
+            return {
+              content:
+                text.length > 100_000
+                  ? `${text.slice(0, 100_000)}\n\n…（本轮内容过长，已截断）`
+                  : text,
+            };
+          }
           const summary = store.roundSummary(roundIndex);
           if (summary !== undefined) {
             return {
-              content: `第 ${roundIndex} 轮的完整对话已在 /clear 时清空，只保留概括：\n\n${summary.summary}`,
+              content: `第 ${roundIndex} 轮的完整对话已不在当前对话中，只保留概括：\n\n${summary.summary}`,
             };
           }
           return { content: `没有第 ${roundIndex} 轮。`, isError: true };

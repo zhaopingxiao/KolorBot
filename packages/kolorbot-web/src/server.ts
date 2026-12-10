@@ -815,6 +815,14 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
 
     if (pathname === '/api/clear' && method === 'POST') {
       if (runs.isRunning('main')) throw new HttpError(409, 'the conversation is running');
+      const base = Number(store.store.meta('clearBaseRound') ?? '0');
+      const offset = Number.isFinite(base) && base > 0 ? base : 0;
+      for (const round of splitRounds(store.store.listMessages())) {
+        store.store.archiveRound(
+          offset + round.index,
+          round.messages.map((message) => message.message),
+        );
+      }
       const result = store.store.clearFullRoundsKeepSummaries(20);
       await pool.disposeSession('main');
       sendJson(response, 200, { cleared: true, ...result });

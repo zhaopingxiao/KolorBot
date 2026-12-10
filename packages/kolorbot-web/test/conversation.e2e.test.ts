@@ -708,6 +708,12 @@ test('clears the conversation but keeps the twenty newest summaries', async (t) 
   const model = await startModel();
   t.after(() => model.close());
   const { app } = await tempApp(t, model.url);
+  const topic = app.store.store.ensureTopic('Conversation', 'conversation');
+  const segment = app.store.store.startSegment(topic.slug);
+  app.store.store.appendMessages(segment.id, [
+    { role: 'user', content: '清空前问题' },
+    { role: 'assistant', content: '清空前回答', toolCalls: [] },
+  ]);
   for (let index = 1; index <= 25; index += 1) {
     app.store.store.upsertRoundSummary({
       roundIndex: index,
@@ -723,6 +729,7 @@ test('clears the conversation but keeps the twenty newest summaries', async (t) 
   const view = await conversation(app);
   assert.deepEqual(view.messages, []);
   assert.equal(app.store.store.listRoundSummaries().length, 20);
+  assert.equal(app.store.store.archivedRound(1)?.length, 2);
 });
 
 test('continues summary numbering after /clear', async (t) => {

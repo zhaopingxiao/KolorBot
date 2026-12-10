@@ -184,6 +184,11 @@ export class ConversationStore {
         compressed_at TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_round_summaries_day ON round_summaries(day_key, round_index);
+      CREATE TABLE IF NOT EXISTS archived_rounds (
+        round_index INTEGER PRIMARY KEY,
+        messages_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS conversation_meta (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
@@ -470,7 +475,9 @@ export class ConversationStore {
 
   /** Clear every message/segment, keeping topics and their markdown files. */
   clearMessages(): void {
-    this.#db.exec('DELETE FROM messages; DELETE FROM segments; DELETE FROM round_summaries;');
+    this.#db.exec(
+      'DELETE FROM messages; DELETE FROM segments; DELETE FROM round_summaries; DELETE FROM archived_rounds;',
+    );
     this.#db
       .prepare(
         "DELETE FROM conversation_meta WHERE key IN ('longContextDay', 'longContextStartRound', 'clearBaseRound')",
@@ -501,7 +508,7 @@ export class ConversationStore {
         this.#db.prepare('DELETE FROM round_summaries WHERE round_index = ?').run(summary.roundIndex);
       }
     }
-    const baseRound = kept.at(-1)?.roundIndex ?? 0;
+    const baseRound = Math.max(kept.at(-1)?.roundIndex ?? 0, this.maxArchivedRound());
     this.setMeta('clearBaseRound', String(baseRound));
     this.#db
       .prepare("DELETE FROM conversation_meta WHERE key IN ('longContextDay', 'longContextStartRound')")
@@ -761,6 +768,39 @@ export class ConversationStore {
       this.#db.prepare('DELETE FROM round_summaries WHERE round_index = ?').run(summary.roundIndex);
     }
     return { kept: kept.length, removed: summaries.length - kept.length };
+  }
+
+  /** Preserve one round's full messages before /clear removes them from view. */
+  archiveRound(roundIndex: number, messages: readonly AgentMessage[]): void {
+    this.#db
+      .prepare(
+        `INSERT INTO archived_rounds (round_index, messages_json, created_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(round_index) DO UPDATE SET
+           messages_json = excluded.messages_json,
+           created_at = excluded.created_at`,
+      )
+      .run(Math.trunc(roundIndex), JSON.stringify(messages), new Date().toISOString());
+  }
+
+  archivedRound(roundIndex: number): AgentMessage[] | undefined {
+    const row = this.#db
+      .prepare('SELECT messages_json FROM archived_rounds WHERE round_index = ?')
+      .get(roundIndex) as unknown as { messages_json: string } | undefined;
+    if (row === undefined) return undefined;
+    try {
+      const parsed = JSON.parse(row.messages_json) as AgentMessage[];
+      return Array.isArray(parsed) ? parsed : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  maxArchivedRound(): number {
+    const row = this.#db
+      .prepare('SELECT COALESCE(MAX(round_index), 0) AS max FROM archived_rounds')
+      .get() as unknown as { max?: number } | undefined;
+    return Number(row?.max ?? 0);
   }
 
   meta(key: string): string | undefined {

@@ -56,3 +56,31 @@ test('read-round returns the full user, assistant and tool dialogue', async () =
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
+test('read-round reads an archived round after /clear', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kolorbot-archived-round-'));
+  const store = new ConversationStore({ path: join(dir, 'conversation.db') });
+  try {
+    const topic = store.ensureTopic('Conversation', 'conversation');
+    const segment = store.startSegment(topic.slug);
+    store.appendMessages(segment.id, [
+      { role: 'user', content: '归档前问题' },
+      { role: 'assistant', content: '归档前回答', toolCalls: [] },
+    ]);
+    store.upsertRoundSummary({ roundIndex: 1, dayKey: '2026-12-10', summary: '归档概括' });
+    store.archiveRound(1, [
+      { role: 'user', content: '归档前问题' },
+      { role: 'assistant', content: '归档前回答', toolCalls: [] },
+    ]);
+    store.clearFullRoundsKeepSummaries(20);
+    const tool = createRoundReaderTool(store)[0];
+    assert.ok(tool !== undefined);
+    const result = await tool.execute({ round_index: 1 }, {} as never);
+    const text = typeof result === 'string' ? result : result.content;
+    assert.match(text, /归档前问题/);
+    assert.match(text, /归档前回答/);
+    assert.match(text, /归档内容/);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});

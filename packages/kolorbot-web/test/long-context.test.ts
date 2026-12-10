@@ -114,22 +114,22 @@ test('after /clear the context contains only the latest twenty summaries', () =>
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
-test('trims summaries to twenty when the prompt summary section exceeds the limit', () => {
+test('trims summaries to twenty when there are more than seventy', () => {
   const dir = mkdtempSync(join(tmpdir(), 'kolorbot-long-trim-'));
   const store = new ConversationStore({ path: join(dir, 'conversation.db') });
   try {
-    for (let index = 1; index <= 25; index += 1) {
+    for (let index = 1; index <= 71; index += 1) {
       store.upsertRoundSummary({
         roundIndex: index,
         dayKey: '2026-12-10',
         summary: 'x'.repeat(100),
       });
     }
-    assert.equal(trimSummariesIfNeeded(store, 500, 20), true);
+    assert.equal(trimSummariesIfNeeded(store, 70, 20), true);
     const summaries = store.listRoundSummaries();
     assert.equal(summaries.length, 20);
-    assert.equal(summaries[0]?.roundIndex, 6);
-    assert.equal(summaries.at(-1)?.roundIndex, 25);
+    assert.equal(summaries[0]?.roundIndex, 52);
+    assert.equal(summaries.at(-1)?.roundIndex, 71);
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });

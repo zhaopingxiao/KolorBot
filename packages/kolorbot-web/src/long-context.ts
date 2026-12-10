@@ -6,7 +6,7 @@ import type {
 } from 'kolorbot-conversation';
 
 export const MAX_FULL_ROUNDS = 10;
-export const MAX_SUMMARY_BYTES = 1024 * 1024;
+export const MAX_SUMMARY_COUNT = 70;
 export const SUMMARY_KEEP = 20;
 
 export interface ConversationRound {
@@ -48,21 +48,17 @@ function summaryLines(summaries: readonly RoundSummary[]): string[] {
   );
 }
 
-export function summaryPromptBytes(summaries: readonly RoundSummary[]): number {
-  return Buffer.byteLength(summaryLines(summaries).join('\n'));
-}
-
 /**
- * When the summary section of the prompt exceeds 1 MiB, keep only the latest
- * 20 summaries. This replaces the old "next day" eviction rule.
+ * When more than 70 summaries are in the conversation, keep only the latest
+ * 20. This replaces both the old "next day" and 1 MiB rules.
  */
 export function trimSummariesIfNeeded(
   store: ConversationStore,
-  maxBytes = MAX_SUMMARY_BYTES,
+  maxCount = MAX_SUMMARY_COUNT,
   keep = SUMMARY_KEEP,
 ): boolean {
   const summaries = store.listRoundSummaries();
-  if (summaryPromptBytes(summaries) <= maxBytes) return false;
+  if (summaries.length <= maxCount) return false;
   store.trimRoundSummaries(keep);
   return true;
 }
@@ -70,8 +66,8 @@ export function trimSummariesIfNeeded(
 /**
  * Build the model context: AI persona + all retained summaries at the very
  * top, followed by the latest ten full rounds. Summaries are never evicted
- * just because the local day changed; they are trimmed only when the summary
- * section exceeds 1 MiB.
+ * just because the local day changed; they are trimmed only when there are
+ * more than 70 summaries.
  */
 export function buildLongContext(
   store: ConversationStore,
