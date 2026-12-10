@@ -75,30 +75,32 @@ export function buildLongContext(
   now: Date = new Date(),
 ): AgentMessage[] {
   const messages = store.listMessages();
-  const rounds = splitRounds(messages);
+  const clearBaseRound = Number(store.meta('clearBaseRound') ?? '0');
+  const offset = Number.isFinite(clearBaseRound) && clearBaseRound > 0 ? clearBaseRound : 0;
+  const rounds = splitRounds(messages).map((round) => ({
+    ...round,
+    index: offset + round.index,
+  }));
   const summaries = store.listRoundSummaries();
   const today = localDayKey(now);
   const yesterday = yesterdayKey(now);
   const lastRoundDay = rounds.at(-1)?.dayKey;
   const firstRequestToday = lastRoundDay !== undefined && lastRoundDay < today;
-  const clearBaseRound = Number(store.meta('clearBaseRound') ?? '0');
   const clearedBaseline =
-    Number.isFinite(clearBaseRound) && clearBaseRound > 0
-      ? summaries.filter((summary) => summary.roundIndex <= clearBaseRound)
-      : [];
+    offset > 0 ? summaries.filter((summary) => summary.roundIndex <= offset) : [];
 
   let dayStartRound = Number(store.meta('longContextStartRound') ?? '0');
   if (store.meta('longContextDay') !== today) {
     if (rounds.length === 0 || lastRoundDay === today) {
-      dayStartRound = 1;
+      dayStartRound = offset + 1;
     } else {
       const yesterdayRounds = rounds.filter((round) => round.dayKey === yesterday);
       dayStartRound =
         yesterdayRounds.length === 0
-          ? rounds.length + 1
+          ? rounds.length + offset + 1
           : Math.max(
-              yesterdayRounds[0]?.index ?? 1,
-              (yesterdayRounds.at(-1)?.index ?? 1) - (MAX_FULL_ROUNDS - 1),
+              yesterdayRounds[0]?.index ?? offset + 1,
+              (yesterdayRounds.at(-1)?.index ?? offset + 1) - (MAX_FULL_ROUNDS - 1),
             );
     }
     store.setMeta('longContextDay', today);
@@ -150,8 +152,11 @@ export function buildLongContext(
 /** Mark every round older than the last `keep` full rounds as compressed. */
 export function compressOldRounds(store: ConversationStore, keep = MAX_FULL_ROUNDS): number[] {
   const total = splitRounds(store.listMessages()).length;
+  const base = Number(store.meta('clearBaseRound') ?? '0');
+  const offset = Number.isFinite(base) && base > 0 ? base : 0;
   const marked: number[] = [];
-  for (let index = 1; index <= total - keep; index += 1) {
+  for (let local = 1; local <= total - keep; local += 1) {
+    const index = offset + local;
     if (store.roundSummary(index) !== undefined) {
       store.markRoundCompressed(index);
       marked.push(index);

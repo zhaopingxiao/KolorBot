@@ -1731,7 +1731,9 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
             },
           });
           if (!cancelled && delta.length > 0) {
-            const roundIndex = splitRounds(store.store.listMessages()).length;
+            const baseRound = Number(store.store.meta('clearBaseRound') ?? '0');
+            const offset = Number.isFinite(baseRound) && baseRound > 0 ? baseRound : 0;
+            const roundIndex = offset + splitRounds(store.store.listMessages()).length;
             await summarizeCompletedRound(roundIndex, delta);
           }
         } catch (error) {

@@ -725,6 +725,25 @@ test('clears the conversation but keeps the twenty newest summaries', async (t) 
   assert.equal(app.store.store.listRoundSummaries().length, 20);
 });
 
+test('continues summary numbering after /clear', async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  const { app } = await tempApp(t, model.url);
+  for (let index = 1; index <= 11; index += 1) {
+    app.store.store.upsertRoundSummary({
+      roundIndex: index,
+      dayKey: '2026-12-08',
+      summary: `summary ${index}`,
+    });
+  }
+  assert.equal((await fetch(`${app.url}/api/clear`, { method: 'POST' })).status, 200);
+  await postChat(app, 'clear 后的第一轮');
+  const summaries = app.store.store.listRoundSummaries();
+  assert.equal(summaries.length, 12);
+  assert.equal(summaries.at(-1)?.roundIndex, 12);
+  assert.equal(summaries[0]?.roundIndex, 1);
+});
+
 test('serves and clears markdown notifications', async (t) => {
   const model = await startModel();
   t.after(async () => model.close());
