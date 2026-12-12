@@ -317,7 +317,37 @@ test('exposes AI.md and today diary through /api/memory', async (t) => {
   assert.equal((await fetch(`${app.url}${agent.avatarUrl}`)).status, 200);
 });
 
-test('automatically sends Next. after an empty assistant turn', async (t) => {
+test('accepts a notice input and stores it as a JSON user message', async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  const { app } = await tempApp(t, model.url);
+  const response = await fetch(`${app.url}/api/chat`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      notice: {
+        type: 'notice',
+        name: 'next_do',
+        about: 'Please continue with the task you are currently working on.',
+      },
+      autoNext: false,
+    }),
+  });
+  assert.equal(response.status, 200);
+  await readSse(response);
+  const view = await conversation(app);
+  const user = view.messages.find((entry) => entry.role === 'user');
+  const notice = JSON.parse(String(user?.message.content)) as {
+    type: string;
+    name: string;
+    about: string;
+  };
+  assert.equal(notice.type, 'notice');
+  assert.equal(notice.name, 'next_do');
+  assert.match(notice.about, /continue/);
+});
+
+test('automatically sends a next_do notice after an empty assistant turn', async (t) => {
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk as Buffer));
@@ -338,7 +368,7 @@ test('automatically sends Next. after an empty assistant turn', async (t) => {
             {
               message: {
                 content: JSON.stringify(
-                  newMessage.includes('Next.')
+                  newMessage.includes('next_do')
                     ? { action: 'continue' }
                     : { action: 'new', name: 'Greeting', slug: 'greeting' },
                 ),
@@ -353,7 +383,7 @@ test('automatically sends Next. after an empty assistant turn', async (t) => {
     const send = (value: unknown): void => {
       response.write(`data: ${JSON.stringify(value)}\n\n`);
     };
-    if (lastUser.includes('Next.')) {
+    if (lastUser.includes('next_do')) {
       send(textDelta('继续完成。'));
     }
     for (const frame of finish('stop')) send(frame);
@@ -374,7 +404,7 @@ test('automatically sends Next. after an empty assistant turn', async (t) => {
   let view = await conversation(app);
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const hasNext = view.messages.some(
-      (entry) => entry.role === 'user' && String(entry.message.content).includes('Next.'),
+      (entry) => entry.role === 'user' && String(entry.message.content).includes('next_do'),
     );
     const hasReply = view.messages.some(
       (entry) => entry.role === 'assistant' && entry.message.content === '继续完成。',
@@ -385,7 +415,7 @@ test('automatically sends Next. after an empty assistant turn', async (t) => {
   }
   assert.equal(
     view.messages.filter(
-      (entry) => entry.role === 'user' && String(entry.message.content).includes('Next.'),
+      (entry) => entry.role === 'user' && String(entry.message.content).includes('next_do'),
     ).length,
     1,
   );
@@ -396,7 +426,7 @@ test('automatically sends Next. after an empty assistant turn', async (t) => {
   );
 });
 
-test('does not send Next. after a manual stop', async (t) => {
+test('does not send next_do after a manual stop', async (t) => {
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk as Buffer));
@@ -458,7 +488,7 @@ test('does not send Next. after a manual stop', async (t) => {
   const view = await conversation(app);
   assert.equal(
     view.messages.some(
-      (entry) => entry.role === 'user' && String(entry.message.content).includes('Next.'),
+      (entry) => entry.role === 'user' && String(entry.message.content).includes('next_do'),
     ),
     false,
   );
@@ -485,7 +515,7 @@ test('notifies the chat when a background bash task finishes', async (t) => {
             {
               message: {
                 content: JSON.stringify(
-                  newMessage.includes('has done.')
+                  newMessage.includes('task_done')
                     ? { action: 'continue' }
                     : { action: 'new', name: 'Greeting', slug: 'greeting' },
                 ),
@@ -500,7 +530,7 @@ test('notifies the chat when a background bash task finishes', async (t) => {
     const send = (value: unknown): void => {
       response.write(`data: ${JSON.stringify(value)}\n\n`);
     };
-    if (lastUser.includes('has done.')) {
+    if (lastUser.includes('task_done')) {
       send(textDelta('后台任务完成。'));
       for (const frame of finish('stop')) send(frame);
     } else if (messages.some((message) => message.role === 'tool')) {
@@ -550,7 +580,7 @@ test('notifies the chat when a background bash task finishes', async (t) => {
   let view = await conversation(app);
   for (let attempt = 0; attempt < 120; attempt += 1) {
     const hasNotice = view.messages.some(
-      (entry) => entry.role === 'user' && String(entry.message.content).includes('has done.'),
+      (entry) => entry.role === 'user' && String(entry.message.content).includes('task_done'),
     );
     const hasReply = view.messages.some(
       (entry) => entry.role === 'assistant' && entry.message.content === '后台任务完成。',
@@ -561,7 +591,7 @@ test('notifies the chat when a background bash task finishes', async (t) => {
   }
   assert.ok(
     view.messages.some(
-      (entry) => entry.role === 'user' && String(entry.message.content).includes('node has done.'),
+      (entry) => entry.role === 'user' && String(entry.message.content).includes('task_done') && String(entry.message.content).includes('node'),
     ),
   );
   assert.ok(
@@ -571,7 +601,7 @@ test('notifies the chat when a background bash task finishes', async (t) => {
   );
 });
 
-test('automatically sends Next. when a turn ends on a tool result', async (t) => {
+test('automatically sends next_do when a turn ends on a tool result', async (t) => {
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk as Buffer));
@@ -592,7 +622,7 @@ test('automatically sends Next. when a turn ends on a tool result', async (t) =>
             {
               message: {
                 content: JSON.stringify(
-                  newMessage.includes('Next.')
+                  newMessage.includes('next_do')
                     ? { action: 'continue' }
                     : { action: 'new', name: 'Greeting', slug: 'greeting' },
                 ),
@@ -603,7 +633,7 @@ test('automatically sends Next. when a turn ends on a tool result', async (t) =>
       );
       return;
     }
-    if (lastUser.includes('Next.')) {
+    if (lastUser.includes('next_do')) {
       response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
       const send = (value: unknown): void => {
         response.write(`data: ${JSON.stringify(value)}\n\n`);
@@ -665,7 +695,7 @@ test('automatically sends Next. when a turn ends on a tool result', async (t) =>
   let view = await conversation(app);
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const hasNext = view.messages.some(
-      (entry) => entry.role === 'user' && String(entry.message.content).includes('Next.'),
+      (entry) => entry.role === 'user' && String(entry.message.content).includes('next_do'),
     );
     const hasReply = view.messages.some(
       (entry) => entry.role === 'assistant' && entry.message.content === '继续完成。',
@@ -676,7 +706,7 @@ test('automatically sends Next. when a turn ends on a tool result', async (t) =>
   }
   assert.ok(
     view.messages.some(
-      (entry) => entry.role === 'user' && String(entry.message.content).includes('Next.'),
+      (entry) => entry.role === 'user' && String(entry.message.content).includes('next_do'),
     ),
   );
   assert.ok(

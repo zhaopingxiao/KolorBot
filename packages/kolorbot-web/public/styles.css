@@ -1903,3 +1903,10 @@ button:focus-visible {
 .notice-body { color: #1e293b; }
 .notice-body > :last-child { margin-bottom: 0; }
 .notice-remove { margin-left: 10px; align-self: flex-start; }
+/* System notice messages */
+.ai-notice-input { max-width: 680px; border: 1px solid #e5e7eb; border-radius: 10px; background: #f8fafc; color: #475569; }
+.ai-notice-summary { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; list-style: none; }
+.ai-notice-summary::-webkit-details-marker { display: none; }
+.ai-notice-icon { width: 15px; height: 15px; opacity: 0.75; }
+.ai-notice-name { font-family: var(--mono); font-size: 12px; font-weight: 600; color: #4338ca; }
+.ai-notice-about { padding: 0 12px 10px 35px; color: #64748b; font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -134,6 +134,7 @@ const KOLOR_SYSTEM_PROMPT = [
   DEFAULT_SYSTEM_PROMPT,
   '',
   'This is one long conversation. There are no topics, segments, diaries, projects, heartbeat queues or scheduled projects. Earlier rounds may only exist as compressed summaries.',
+  'Some user messages are system notices encoded as JSON: {"type":"notice","name":"...","about":"..."}. They are not the human speaking; follow the notice content. next_do means continue the current task. task_done means a background task finished and should be reviewed.',
   'The context begins with the AI persona and summaries, followed by the latest full rounds. If you do not remember something, call search-do({ query }) to search all stored round summaries; then call read-round({ round_index }) to read that round\'s complete user/assistant/tool dialogue.',
   'send_notification writes a Markdown message to the Notifications page when the user asks for a notification.',
   'Finish what you start: do not end a turn with a promise to do something later, and do not stop after a plan or a partial implementation. Keep calling tools and verifying until the task is actually done, then report briefly. Only stop early when you need information or permission from the user.',
@@ -1253,11 +1254,22 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
 
   async function handleChat(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const body = await readJsonBody(request);
-    if (!isRecord(body) || typeof body.text !== 'string') {
-      throw new HttpError(400, 'text is required');
+    if (!isRecord(body)) throw new HttpError(400, 'request body must be an object');
+    let text: string;
+    if (isRecord(body.notice)) {
+      const type = body.notice.type;
+      const name = typeof body.notice.name === 'string' ? body.notice.name.trim() : '';
+      const about = typeof body.notice.about === 'string' ? body.notice.about.trim() : '';
+      if (type !== 'notice' || name === '' || about === '') {
+        throw new HttpError(400, 'notice requires type="notice", name and about');
+      }
+      text = JSON.stringify({ type: 'notice', name, about });
+    } else if (typeof body.text === 'string') {
+      text = body.text.trim();
+      if (text === '') throw new HttpError(400, 'text must not be empty');
+    } else {
+      throw new HttpError(400, 'text or notice is required');
     }
-    const text = body.text.trim();
-    if (text === '') throw new HttpError(400, 'text must not be empty');
     const autoNext = body.autoNext !== false;
     const target = activeTarget();
     if (target === undefined) {
@@ -1590,22 +1602,29 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
   }
 
   /**
-   * Post a synthetic user message through the normal chat path. It is
-   * persisted and shown exactly like a real user message.
+   * Post a system notice through the normal chat path. It is persisted as a
+   * JSON user message so the web UI can render it as a collapsible notice.
    */
-  async function sendSyntheticUserMessage(text: string, autoNext: boolean): Promise<void> {
+  async function sendSyntheticNotice(
+    name: string,
+    about: string,
+    autoNext: boolean,
+  ): Promise<void> {
     if (localBaseUrl === '') {
-      options.logger?.('cannot send synthetic user message: server URL is not ready');
+      options.logger?.('cannot send synthetic notice: server URL is not ready');
       return;
     }
     try {
       const response = await fetch(`${localBaseUrl}/api/chat`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text, autoNext }),
+        body: JSON.stringify({
+          notice: { type: 'notice', name, about },
+          autoNext,
+        }),
       });
       if (!response.ok) {
-        options.logger?.(`synthetic user message failed with HTTP ${response.status}`);
+        options.logger?.(`synthetic notice failed with HTTP ${response.status}`);
         await response.body?.cancel().catch(() => undefined);
         return;
       }
@@ -1615,7 +1634,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         // Drain the SSE stream so the headless turn can finish cleanly.
       }
     } catch (error) {
-      options.logger?.(`synthetic user message failed: ${text}`, error);
+      options.logger?.(`synthetic notice failed: ${name}`, error);
     }
   }
 
@@ -1629,7 +1648,11 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       const taskName = backgroundNoticeQueue.shift();
       if (taskName === undefined || !backgroundTasks.consumeNotification(taskName)) continue;
       backgroundDispatchInFlight = true;
-      void sendSyntheticUserMessage(`${taskName} has done.`, true).finally(() => {
+      void sendSyntheticNotice(
+        'task_done',
+        `The task "${taskName}" has been completed, please review the situation.`,
+        true,
+      ).finally(() => {
         backgroundDispatchInFlight = false;
         dispatchBackgroundNotification();
       });
@@ -1642,7 +1665,11 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
    * Continue a naturally finished turn whose last assistant message is empty.
    */
   function requestAutoNext(): void {
-    void sendSyntheticUserMessage('Next.', false);
+    void sendSyntheticNotice(
+      'next_do',
+      'Please continue with the task you are currently working on, and if it is completed, report the completion status.',
+      false,
+    );
   }
 
   /**

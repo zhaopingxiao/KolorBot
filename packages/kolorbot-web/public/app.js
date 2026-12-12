@@ -913,6 +913,41 @@ function topicDivider(name) {
   return divider;
 }
 
+function parseNotice(text) {
+  const raw = String(text ?? '').trim();
+  if (!raw.startsWith('{')) return null;
+  try {
+    const value = JSON.parse(raw);
+    if (
+      value !== null &&
+      typeof value === 'object' &&
+      value.type === 'notice' &&
+      typeof value.name === 'string' &&
+      value.name.trim() !== '' &&
+      typeof value.about === 'string'
+    ) {
+      return { name: value.name, about: value.about };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function noticeInputBlock(notice) {
+  const details = el('details', 'ai-notice-input');
+  const summary = el('summary', 'ai-notice-summary');
+  const icon = document.createElement('img');
+  icon.className = 'ai-notice-icon';
+  icon.src = '/icons/notice.svg';
+  icon.alt = '';
+  summary.appendChild(icon);
+  summary.appendChild(el('span', 'ai-notice-name', notice.name));
+  details.appendChild(summary);
+  details.appendChild(el('div', 'ai-notice-about', notice.about));
+  return details;
+}
+
 function renderMessages(forceBottom = false, note = null) {
   const container = $('#messages');
   const stick = forceBottom || atBottom();
@@ -941,7 +976,12 @@ function renderMessages(forceBottom = false, note = null) {
     if (message.role === 'user') {
       turn = el('div', 'turn');
       const text = stripEnvelopes(message.content ?? '');
-      if (text !== '') turn.appendChild(el('div', 'user-message', text));
+      const notice = parseNotice(text);
+      if (notice !== null) {
+        turn.appendChild(noticeInputBlock(notice));
+      } else if (text !== '') {
+        turn.appendChild(el('div', 'user-message', text));
+      }
       container.appendChild(turn);
       continue;
     }
