@@ -146,6 +146,8 @@ export interface KolorWebOptions extends WebConfigOverrides {
   store?: SingleConversation;
   /** Quiet period before the automatic diary turn; default 10 minutes. */
   diaryIdleMs?: number;
+  /** Send the startup wake notice (default true). */
+  startupNotice?: boolean;
   logger?: (message: string, error?: unknown) => void;
 }
 
@@ -422,6 +424,8 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
 
   /** URL used by the callback-message bridge to call this same server. */
   let localBaseUrl = '';
+  let morningNoticeTimer: NodeJS.Timeout | undefined;
+  let wakeNoticeTimer: NodeJS.Timeout | undefined;
   const server = createServer((request, response) => {
     void handleRequest(request, response).catch((error: unknown) => {
       if (response.headersSent) {
@@ -1672,6 +1676,56 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     );
   }
 
+  /** Latest stored conversation timestamp, including cleared-round summaries. */
+  function lastConversationAt(): Date | undefined {
+    const times = [
+      ...store.store.listMessages().map((message) => Date.parse(message.createdAt)),
+      ...store.store.listRoundSummaries().map((summary) => Date.parse(summary.createdAt)),
+    ].filter((value) => Number.isFinite(value));
+    if (times.length === 0) return undefined;
+    return new Date(Math.max(...times));
+  }
+
+  function formatElapsed(ms: number): string {
+    const minutes = Math.max(0, Math.round(ms / 60_000));
+    if (minutes < 1) return 'less than a minute';
+    const days = Math.floor(minutes / 1440);
+    const hours = Math.floor((minutes % 1440) / 60);
+    const rest = minutes % 60;
+    const parts: string[] = [];
+    if (days > 0) parts.push(`${days} day${days === 1 ? '' : 's'}`);
+    if (hours > 0) parts.push(`${hours} hour${hours === 1 ? '' : 's'}`);
+    if (rest > 0 || parts.length === 0) parts.push(`${rest} minute${rest === 1 ? '' : 's'}`);
+    return parts.join(' ');
+  }
+
+  function sendWakeNotice(): void {
+    const last = lastConversationAt();
+    if (last === undefined) return;
+    const elapsed = formatElapsed(Date.now() - last.getTime());
+    void sendSyntheticNotice(
+      'wake',
+      `You have just woken up. It has been ${elapsed} since the last conversation round. Review the situation and decide what to do next.`,
+      false,
+    );
+  }
+
+  function scheduleGoodMorningNotice(): void {
+    const now = new Date();
+    const next = new Date(now);
+    next.setHours(9, 0, 0, 0);
+    if (next.getTime() <= now.getTime()) next.setDate(next.getDate() + 1);
+    morningNoticeTimer = setTimeout(() => {
+      void sendSyntheticNotice(
+        'good_morning',
+        'Good morning. It is 9:00 AM. Review the situation and decide what to do today.',
+        false,
+      );
+      scheduleGoodMorningNotice();
+    }, next.getTime() - now.getTime());
+    morningNoticeTimer.unref();
+  }
+
   /**
    * Summarize one completed round, then compress the oldest summaries once
    * more than MAX_FULL_ROUNDS rounds exist. Runs after the user-visible turn.
@@ -2304,6 +2358,15 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     config.host === '0.0.0.0' || config.host === '::' ? '127.0.0.1' : config.host;
   localBaseUrl = `http://${internalHost.includes(':') ? `[${internalHost}]` : internalHost}:${port}`;
 
+  if (options.startupNotice !== false) {
+    wakeNoticeTimer = setTimeout(() => {
+      wakeNoticeTimer = undefined;
+      sendWakeNotice();
+    }, 0);
+    wakeNoticeTimer.unref();
+  }
+  scheduleGoodMorningNotice();
+
   const heartbeat = new HeartbeatScheduler({
     store: store.store,
     run: runHeartbeat,
@@ -2332,6 +2395,8 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     heartbeat,
     runs,
     async close(): Promise<void> {
+      if (morningNoticeTimer !== undefined) clearTimeout(morningNoticeTimer);
+      if (wakeNoticeTimer !== undefined) clearTimeout(wakeNoticeTimer);
       diaryIdle.cancelAll();
       heartbeatScheduler?.close();
       taskScheduler?.close();

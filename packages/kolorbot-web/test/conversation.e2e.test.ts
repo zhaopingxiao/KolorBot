@@ -84,6 +84,7 @@ async function tempApp(
     frameRoot,
     skillsDir: join(home, 'skills'),
     builtinSkillsDir: join(home, 'builtin-skills'),
+    startupNotice: false,
     port: 0,
     host: '127.0.0.1',
     apiUrl,
