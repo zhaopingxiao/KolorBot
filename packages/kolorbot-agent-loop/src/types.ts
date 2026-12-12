@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Public data types for kolorbot-agent-loop.
  *
  * The shape of the session is deliberately small: a user message, an assistant
@@ -105,6 +105,8 @@ export interface ModelToolSchema {
 export interface UserMessage {
   role: 'user';
   content: string;
+  /** Application-level category; ignored on the provider wire. */
+  category?: 'user' | 'time';
 }
 
 export interface AssistantMessage {

@@ -934,8 +934,13 @@ function parseNotice(text) {
   return null;
 }
 
-function noticeInputBlock(notice) {
+function noticeCategory(notice) {
+  return notice.name === 'wake' || notice.name === 'good_morning' ? 'time' : 'user';
+}
+
+function noticeInputBlock(notice, category = noticeCategory(notice)) {
   const details = el('details', 'ai-notice-input');
+  details.dataset.category = category;
   const summary = el('summary', 'ai-notice-summary');
   const icon = document.createElement('img');
   icon.className = 'ai-notice-icon';
@@ -978,7 +983,7 @@ function renderMessages(forceBottom = false, note = null) {
       const text = stripEnvelopes(message.content ?? '');
       const notice = parseNotice(text);
       if (notice !== null) {
-        turn.appendChild(noticeInputBlock(notice));
+        turn.appendChild(noticeInputBlock(notice, message.category ?? noticeCategory(notice)));
       } else if (text !== '') {
         turn.appendChild(el('div', 'user-message', text));
       }

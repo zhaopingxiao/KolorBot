@@ -99,7 +99,16 @@ export function buildLongContext(
     prompt.push({ role: 'user', content: sections.join('\n') });
   }
   for (const round of fullRounds) {
-    for (const stored of round.messages) prompt.push(stored.message);
+    for (const stored of round.messages) {
+      const message = stored.message;
+      // Categories are application metadata and are not part of the model
+      // wire format; keep the context prefix stable for delta detection.
+      prompt.push(
+        message.role === 'user'
+          ? { role: 'user', content: message.content }
+          : message,
+      );
+    }
   }
   return prompt;
 }

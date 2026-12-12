@@ -346,6 +346,33 @@ test('accepts a notice input and stores it as a JSON user message', async (t) =>
   assert.equal(notice.type, 'notice');
   assert.equal(notice.name, 'next_do');
   assert.match(notice.about, /continue/);
+  assert.equal((user?.message as { category?: string }).category, 'user');
+});
+
+test('tags wake and good_morning notices as time', async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  const { app } = await tempApp(t, model.url);
+  const postNotice = async (name: string): Promise<void> => {
+    const response = await fetch(`${app.url}/api/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        notice: { type: 'notice', name, about: `${name} notice` },
+        autoNext: false,
+      }),
+    });
+    assert.equal(response.status, 200);
+    await readSse(response);
+  };
+  await postNotice('wake');
+  await postChat(app, '普通用户消息');
+  const view = await conversation(app);
+  const users = view.messages.filter((entry) => entry.role === 'user');
+  assert.deepEqual(
+    users.map((entry) => (entry.message as { category?: string }).category),
+    ['time', 'user'],
+  );
 });
 
 test('automatically sends a next_do notice after an empty assistant turn', async (t) => {

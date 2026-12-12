@@ -1260,6 +1260,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     const body = await readJsonBody(request);
     if (!isRecord(body)) throw new HttpError(400, 'request body must be an object');
     let text: string;
+    let userCategory: 'user' | 'time' = 'user';
     if (isRecord(body.notice)) {
       const type = body.notice.type;
       const name = typeof body.notice.name === 'string' ? body.notice.name.trim() : '';
@@ -1268,6 +1269,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         throw new HttpError(400, 'notice requires type="notice", name and about');
       }
       text = JSON.stringify({ type: 'notice', name, about });
+      userCategory = name === 'wake' || name === 'good_morning' ? 'time' : 'user';
     } else if (typeof body.text === 'string') {
       text = body.text.trim();
       if (text === '') throw new HttpError(400, 'text must not be empty');
@@ -1318,6 +1320,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         target,
         context,
         message: outgoing,
+        userCategory,
         autoNext: autoNext && !commandTurn,
       });
     } catch (error) {
@@ -1763,6 +1766,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       target: ModelTarget;
       context: AgentMessage[];
       message: string;
+      userCategory?: 'user' | 'time';
       /** False for helper/backfill turns that must not alter the chat history. */
       persist?: boolean;
       /** False disables the automatic "Next." continuation for this turn. */
@@ -1805,6 +1809,10 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         try {
           const context = agent.exportContext();
           const delta = newTurnMessages(context, input.context);
+          const firstUser = delta.find((message) => message.role === 'user');
+          if (firstUser?.role === 'user') {
+            firstUser.category = input.userCategory ?? 'user';
+          }
           if (delta.length > 0) {
             const segment = store.current().segment;
             store.store.appendMessages(segment.id, delta);
