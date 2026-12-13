@@ -113,6 +113,28 @@ export function buildLongContext(
   return prompt;
 }
 
+/**
+ * Build a recall-only context: the persona plus exactly the selected
+ * summaries, with no recent full rounds. Used by wake and good-morning
+ * notices so the model can only look back at the requested period.
+ */
+export function buildRecallContext(
+  persona: string,
+  summaries: readonly RoundSummary[],
+  heading: string,
+  emptyText: string,
+): AgentMessage[] {
+  const self = persona.trim();
+  const summaryText = summaryLines(summaries).join('\n');
+  const sections = ['<system-memory>'];
+  if (self !== '') sections.push('## AI self (AI.md)', '', self);
+  if (self !== '') sections.push('');
+  sections.push(`## ${heading}`, '');
+  sections.push(summaryText === '' ? emptyText : summaryText);
+  sections.push('</system-memory>');
+  return [{ role: 'user', content: sections.join('\n') }];
+}
+
 /** Full stored messages for one round number (undefined when cleared/unknown). */
 export function roundByNumber(
   store: ConversationStore,

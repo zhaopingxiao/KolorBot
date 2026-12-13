@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { diaryDateKey } from 'kolorbot-memory';
 import { createKolorWebServer, type KolorWebServer } from '../src/server.js';
+import { yesterdayKey } from '../src/long-context.js';
 import { finish, readSse, textDelta } from './helpers/mock-model.js';
 
 interface ModelServer {
@@ -20,17 +21,25 @@ interface ChatMessage {
   content: unknown;
 }
 
+interface CapturedModelCall {
+  messages: ChatMessage[];
+  tools: unknown[];
+}
+
 /** A model that answers topic-classification JSON and normal chat SSE. */
 async function startModel(
   reply: (text: string) => string = (text) => `回复：${text.slice(-30)}`,
+  calls?: CapturedModelCall[],
 ): Promise<ModelServer> {
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk as Buffer));
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
       messages?: ChatMessage[];
+      tools?: unknown[];
     };
     const messages = body.messages ?? [];
+    calls?.push({ messages, tools: body.tools ?? [] });
     const system = String(messages.find((message) => message.role === 'system')?.content ?? '');
     const user = String(
       [...messages].reverse().find((message) => message.role === 'user')?.content ?? '',
@@ -104,6 +113,23 @@ async function postChat(app: KolorWebServer, text: string): Promise<unknown[]> {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ text }),
+  });
+  assert.equal(response.status, 200);
+  return readSse(response);
+}
+
+async function postNotice(
+  app: KolorWebServer,
+  name: string,
+  about = `${name} notice`,
+): Promise<unknown[]> {
+  const response = await fetch(`${app.url}/api/chat`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      notice: { type: 'notice', name, about },
+      autoNext: false,
+    }),
   });
   assert.equal(response.status, 200);
   return readSse(response);
@@ -372,6 +398,96 @@ test('tags wake and good_morning notices as time', async (t) => {
   assert.deepEqual(
     users.map((entry) => (entry.message as { category?: string }).category),
     ['time', 'user'],
+  );
+});
+
+test('good_morning gives the model only yesterday summaries and no tools', async (t) => {
+  const calls: CapturedModelCall[] = [];
+  const model = await startModel(undefined, calls);
+  t.after(() => model.close());
+  const { app } = await tempApp(t, model.url);
+
+  await postChat(app, '今天的完整对话不能进入回忆上下文');
+  const day = yesterdayKey();
+  app.store.store.upsertRoundSummary({
+    roundIndex: 100,
+    dayKey: day,
+    summary: '昨天完成了一份报告。',
+    userCategory: 'user',
+  });
+  await postNotice(app, 'good_morning');
+
+  const recall = calls.find(
+    (call) =>
+      call.tools.length === 0 &&
+      call.messages.some((message) => String(message.content).includes('"good_morning"')),
+  );
+  assert.ok(recall !== undefined);
+  const memory = recall.messages.find(
+    (message) =>
+      message.role === 'user' && String(message.content).includes('<system-memory>'),
+  );
+  assert.ok(memory !== undefined);
+  const memoryText = String(memory.content);
+  assert.match(memoryText, /昨天完成了一份报告/);
+  assert.match(memoryText, new RegExp(day));
+  assert.equal(memoryText.includes('今天的完整对话不能进入回忆上下文'), false);
+  assert.doesNotMatch(memoryText, /第 1 轮/);
+  const system = recall.messages.find((message) => message.role === 'system');
+  assert.match(String(system?.content), /recall-only/);
+});
+
+test('wake gives the model only summaries since the previous wake and no tools', async (t) => {
+  const calls: CapturedModelCall[] = [];
+  const model = await startModel(undefined, calls);
+  t.after(() => model.close());
+  const { app } = await tempApp(t, model.url);
+
+  await postChat(app, '唤醒前的完整对话');
+  const beforeWake = new Date();
+  app.store.store.setMeta('lastWakeAt', beforeWake.toISOString());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  app.store.store.upsertRoundSummary({
+    roundIndex: 2,
+    dayKey: '2026-12-13',
+    summary: '上次唤醒之后完成了第一版。',
+    userCategory: 'user',
+  });
+  await postNotice(app, 'wake');
+
+  const recall = calls.find(
+    (call) =>
+      call.tools.length === 0 &&
+      call.messages.some((message) => String(message.content).includes('"wake"')),
+  );
+  assert.ok(recall !== undefined);
+  const memory = recall.messages.find(
+    (message) =>
+      message.role === 'user' && String(message.content).includes('<system-memory>'),
+  );
+  assert.ok(memory !== undefined);
+  const memoryText = String(memory.content);
+  assert.match(memoryText, /上次唤醒之后完成了第一版/);
+  assert.equal(memoryText.includes('唤醒前的完整对话'), false);
+  assert.match(memoryText, /上次唤醒以来的概括/);
+  const updated = app.store.store.meta('lastWakeAt');
+  assert.ok(updated !== undefined);
+  assert.ok(Date.parse(updated) >= beforeWake.getTime());
+});
+
+test('task summaries expose the category of the round user message', async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  const { app } = await tempApp(t, model.url);
+
+  await postChat(app, '普通用户消息');
+  await postNotice(app, 'wake');
+  const data = (await (await fetch(`${app.url}/api/tasks`)).json()) as {
+    summaries: Array<{ roundIndex: number; userCategory: string }>;
+  };
+  assert.deepEqual(
+    data.summaries.map((summary) => summary.userCategory),
+    ['user', 'time'],
   );
 });
 

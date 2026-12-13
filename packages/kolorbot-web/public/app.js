@@ -824,6 +824,10 @@ async function loadTaskSummaries() {
     const card = el('article', 'notice-card task-summary-card');
     const head = el('div', 'notice-head');
     head.appendChild(el('span', 'notice-source', `第 ${summary.roundIndex} 轮`));
+    const category = summary.userCategory ?? 'user';
+    head.appendChild(
+      el('span', `task-category task-category-${category}`, category),
+    );
     head.appendChild(el('span', 'notice-time', summary.dayKey));
     if (summary.compressedAt) head.appendChild(el('span', 'task-kind', '压缩概括'));
     card.appendChild(head);

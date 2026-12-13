@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { ConversationStore } from 'kolorbot-conversation';
-import { buildLongContext, compressOldRounds, localDayKey, splitRounds, trimSummariesIfNeeded } from '../src/long-context.js';
+import { buildLongContext, buildRecallContext, compressOldRounds, localDayKey, splitRounds, trimSummariesIfNeeded } from '../src/long-context.js';
 
 test('keeps the persona and last ten rounds with compressed summaries on top', () => {
   const dir = mkdtempSync(join(tmpdir(), 'kolorbot-long-context-'));
@@ -130,6 +130,52 @@ test('trims summaries to twenty when there are more than seventy', () => {
     assert.equal(summaries.length, 20);
     assert.equal(summaries[0]?.roundIndex, 52);
     assert.equal(summaries.at(-1)?.roundIndex, 71);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
+test('recall context contains only the selected summaries and the persona', () => {
+  const context = buildRecallContext(
+    'AI persona',
+    [
+      {
+        roundIndex: 3,
+        dayKey: '2026-12-12',
+        summary: '昨天做完了视频。',
+        userCategory: 'user',
+        createdAt: '2026-12-12T10:00:00.000Z',
+      },
+    ],
+    '昨天的概括（2026-12-12）',
+    '（没有找到概括。）',
+  );
+  assert.equal(context.length, 1);
+  assert.equal(context[0]?.role, 'user');
+  const text = String(context[0]?.content);
+  assert.match(text, /AI persona/);
+  assert.match(text, /昨天做完了视频/);
+  assert.match(text, /昨天的概括/);
+  assert.equal(text.includes('今天做了什么'), false);
+});
+
+test('keeps the user category when a summary survives /clear', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kolorbot-summary-category-'));
+  const store = new ConversationStore({ path: join(dir, 'conversation.db') });
+  try {
+    for (let index = 1; index <= 3; index += 1) {
+      store.upsertRoundSummary({
+        roundIndex: index,
+        dayKey: '2026-12-12',
+        summary: `summary ${index}`,
+        userCategory: index === 2 ? 'time' : 'user',
+      });
+    }
+    assert.equal(store.roundSummary(2)?.userCategory, 'time');
+    store.clearFullRoundsKeepSummaries(2);
+    assert.equal(store.roundSummary(2)?.userCategory, 'time');
+    assert.equal(store.listRoundSummaries().length, 2);
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });

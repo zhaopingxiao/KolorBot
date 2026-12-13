@@ -94,6 +94,8 @@ export interface RoundSummary {
   roundIndex: number;
   dayKey: string;
   summary: string;
+  /** Category of the user message that started the round. */
+  userCategory?: 'user' | 'time';
   createdAt: string;
   /** Set when the full round has been removed from the model context. */
   compressedAt?: string;

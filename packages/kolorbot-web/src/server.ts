@@ -26,12 +26,15 @@ import { createProjectTools,
 import { createNotificationTools } from './notification-tools.js';
 import {
   buildLongContext,
+  buildRecallContext,
   buildRoundSummaryPrompt,
   compressOldRounds,
   localDayKey,
   newTurnMessages,
+  roundByNumber,
   splitRounds,
   trimSummariesIfNeeded,
+  yesterdayKey,
 } from './long-context.js';
 import { createSearchTool, createRoundReaderTool } from './search-tool.js';
 import { ScheduledTaskScheduler } from './task-scheduler.js';
@@ -140,6 +143,16 @@ const KOLOR_SYSTEM_PROMPT = [
   'Finish what you start: do not end a turn with a promise to do something later, and do not stop after a plan or a partial implementation. Keep calling tools and verifying until the task is actually done, then report briefly. Only stop early when you need information or permission from the user.',
 ].join('\n');
 
+/**
+ * Wake and good-morning notices are recall-only turns. This agent has no tools
+ * at all, so it cannot accidentally continue work after remembering.
+ */
+const KOLOR_RECALL_SYSTEM_PROMPT = [
+  'You are KolorBot in a recall-only turn.',
+  'The context contains the AI persona and only the summaries selected for the requested period. There are no full rounds and no tools. Do not call tools (none are available), continue tasks, make plans, modify files, send notifications, or promise any follow-up.',
+  'Answer in concise first-person Chinese. Recall what you did in the requested period from the summaries only. If the summaries are missing or insufficient, say so plainly instead of inventing details.',
+].join('\n');
+
 
 export interface KolorWebOptions extends WebConfigOverrides {
   /** Inject the single conversation (tests); defaults to the configured database path. */
@@ -246,6 +259,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
   mkdirSync(config.frameRoot, { recursive: true });
 
   const store = options.store ?? new SingleConversation(new ConversationStore({ path: config.conversationDbPath }));
+  backfillRoundSummaryCategories();
   const providers = new ProviderStore({ path: join(config.agentRoot, 'providers.json') });
   const defaults = (): DefaultModelConfig => ({
     apiUrl: config.apiUrl,
@@ -329,6 +343,17 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
   const summaryPool = new AgentPool({
     systemPrompt:
       'You summarize one completed conversation round. Reply only with the requested concise Chinese summary. Do not use tools.',
+    ...(options.logger === undefined ? {} : { logger: options.logger }),
+  });
+
+  /**
+   * Isolated agent for wake/good-morning recall. It deliberately has no frame
+   * tools and no extra tools, so a recall turn cannot turn into more work.
+   */
+  const recallPool = new AgentPool({
+    systemPrompt: KOLOR_RECALL_SYSTEM_PROMPT,
+    toolsForSession: () => [],
+    kolorFrame: false,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
   });
 
@@ -835,7 +860,12 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     }
 
     if (pathname === '/api/tasks' && method === 'GET') {
-      sendJson(response, 200, { summaries: store.store.listRoundSummaries() });
+      sendJson(response, 200, {
+        summaries: store.store.listRoundSummaries().map((summary) => ({
+          ...summary,
+          userCategory: summary.userCategory ?? 'user',
+        })),
+      });
       return;
     }
 
@@ -1260,6 +1290,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     const body = await readJsonBody(request);
     if (!isRecord(body)) throw new HttpError(400, 'request body must be an object');
     let text: string;
+    let noticeName: string | undefined;
     let userCategory: 'user' | 'time' = 'user';
     if (isRecord(body.notice)) {
       const type = body.notice.type;
@@ -1269,6 +1300,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         throw new HttpError(400, 'notice requires type="notice", name and about');
       }
       text = JSON.stringify({ type: 'notice', name, about });
+      noticeName = name;
       userCategory = name === 'wake' || name === 'good_morning' ? 'time' : 'user';
     } else if (typeof body.text === 'string') {
       text = body.text.trim();
@@ -1288,6 +1320,18 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     const session = store.require(store.id);
     await pool.ensureSignature();
 
+    // Wake and good-morning are recall-only: replace the caller's wording with
+    // the canonical instruction and restrict the context to the requested
+    // summaries. The tool-less agent in driveTurn enforces "nothing else".
+    const recall = noticeName === undefined ? undefined : buildRecallPlan(noticeName, new Date());
+    if (recall !== undefined) {
+      text = JSON.stringify({
+        type: 'notice',
+        name: noticeName ?? '',
+        about: recall.about,
+      });
+    }
+
     // `/self-md-update` and `/self-md-tell` become task messages.
     const selfInfo = selfTellInfo(text);
     let outgoing = text;
@@ -1305,7 +1349,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       throw new HttpError(409, 'the conversation already has a running turn');
     }
 
-    const context = buildLongContext(store.store, memory.self().content);
+    const context = recall?.context ?? buildLongContext(store.store, memory.self().content);
 
     const run = ((): Run => {
       try {
@@ -1316,12 +1360,16 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     })();
     try {
       attachRunSse(response, session.id, 0);
+      if (recall?.markWake === true) {
+        store.store.setMeta('lastWakeAt', recall.at.toISOString());
+      }
       await driveTurn(run, {
         target,
         context,
         message: outgoing,
         userCategory,
-        autoNext: autoNext && !commandTurn,
+        autoNext: autoNext && !commandTurn && recall === undefined,
+        ...(recall === undefined ? {} : { agentPool: recallPool }),
       });
     } catch (error) {
       if (runs.isRunning(session.id)) runs.finish(run, 'error', error);
@@ -1689,28 +1737,125 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     return new Date(Math.max(...times));
   }
 
-  function formatElapsed(ms: number): string {
-    const minutes = Math.max(0, Math.round(ms / 60_000));
-    if (minutes < 1) return 'less than a minute';
-    const days = Math.floor(minutes / 1440);
-    const hours = Math.floor((minutes % 1440) / 60);
-    const rest = minutes % 60;
-    const parts: string[] = [];
-    if (days > 0) parts.push(`${days} day${days === 1 ? '' : 's'}`);
-    if (hours > 0) parts.push(`${hours} hour${hours === 1 ? '' : 's'}`);
-    if (rest > 0 || parts.length === 0) parts.push(`${rest} minute${rest === 1 ? '' : 's'}`);
-    return parts.join(' ');
+  function formatLocalDateTime(date: Date): string {
+    return date.toLocaleString('sv-SE', { hour12: false });
+  }
+
+  function lastWakeAt(): Date | undefined {
+    const raw = store.store.meta('lastWakeAt');
+    if (raw === undefined) return undefined;
+    const parsed = new Date(raw);
+    return Number.isNaN(parsed.getTime()) ? undefined : parsed;
+  }
+
+  interface RecallPlan {
+    context: AgentMessage[];
+    about: string;
+    markWake: boolean;
+    at: Date;
+  }
+
+  /**
+   * Build the context for a recall-only notice:
+   * - good_morning sees exactly yesterday's summaries.
+   * - wake sees exactly the summaries created since the previous wake.
+   * No recent full rounds are included, and the caller uses a tool-less agent.
+   */
+  function buildRecallPlan(name: string, now: Date): RecallPlan | undefined {
+    if (name !== 'wake' && name !== 'good_morning') return undefined;
+    const persona = memory.self().content;
+    const summaries = store.store.listRoundSummaries();
+
+    if (name === 'good_morning') {
+      const day = yesterdayKey(now);
+      const selected = summaries.filter((summary) => summary.dayKey === day);
+      return {
+        context: buildRecallContext(
+          persona,
+          selected,
+          `昨天的概括（${day}）`,
+          `（没有找到 ${day} 的轮次概括。）`,
+        ),
+        about: [
+          `早上好。现在是 9:00。请只根据昨天（${day}）的轮次概括，回忆你昨天做了什么。`,
+          '不要做任何其他事情：不要调用工具、继续任务、制定计划、修改文件、发送通知或承诺后续行动。',
+          '用第一人称简洁回答。',
+        ].join(''),
+        markWake: false,
+        at: now,
+      };
+    }
+
+    const since = lastWakeAt();
+    const selected =
+      since === undefined
+        ? summaries
+        : summaries.filter((summary) => {
+            const createdAt = Date.parse(summary.createdAt);
+            return Number.isFinite(createdAt) && createdAt >= since.getTime();
+          });
+    const from = since === undefined ? '最开始' : formatLocalDateTime(since);
+    const until = formatLocalDateTime(now);
+    const range = since === undefined ? `${from}至 ${until}` : `${from} 至 ${until}`;
+    return {
+      context: buildRecallContext(
+        persona,
+        selected,
+        `上次唤醒以来的概括（${range}）`,
+        '（没有找到这个时间段的轮次概括。）',
+      ),
+      about: [
+        `你刚刚醒来。请只根据这段范围的轮次概括（${range}），回忆你在这段时间做了什么。`,
+        '不要做任何其他事情：不要调用工具、继续任务、制定计划、修改文件、发送通知或承诺后续行动。',
+        '用第一人称简洁回答。',
+      ].join(''),
+      markWake: true,
+      at: now,
+    };
   }
 
   function sendWakeNotice(): void {
-    const last = lastConversationAt();
-    if (last === undefined) return;
-    const elapsed = formatElapsed(Date.now() - last.getTime());
-    void sendSyntheticNotice(
-      'wake',
-      `You have just woken up. It has been ${elapsed} since the last conversation round. Review the situation and decide what to do next.`,
-      false,
-    );
+    if (lastConversationAt() === undefined) return;
+    void sendSyntheticNotice('wake', 'Recall the period since the last wake.', false);
+  }
+
+  /** Add categories to summaries written before the category column existed. */
+  function backfillRoundSummaryCategories(): void {
+    for (const summary of store.store.listRoundSummaries()) {
+      if (summary.userCategory !== undefined) continue;
+      const round = roundByNumber(store.store, summary.roundIndex);
+      const messages =
+        round?.messages.map((message) => message.message) ??
+        store.store.archivedRound(summary.roundIndex);
+      const firstUser = messages?.find((message) => message.role === 'user');
+      if (firstUser !== undefined) {
+        store.store.setRoundSummaryCategory(
+          summary.roundIndex,
+          categoryOfUserMessage(firstUser),
+        );
+      }
+    }
+  }
+
+  /** Category of a user message, inferring old wake/good-morning notices. */
+  function categoryOfUserMessage(message: AgentMessage): 'user' | 'time' {
+    if (message.role !== 'user') return 'user';
+    if (message.category !== undefined) return message.category;
+    const raw = typeof message.content === 'string' ? message.content.trim() : '';
+    if (!raw.startsWith('{')) return 'user';
+    try {
+      const value: unknown = JSON.parse(raw);
+      if (
+        isRecord(value) &&
+        value.type === 'notice' &&
+        (value.name === 'wake' || value.name === 'good_morning')
+      ) {
+        return 'time';
+      }
+    } catch {
+      // A normal user message that happens to start with `{` is not a notice.
+    }
+    return 'user';
   }
 
   function scheduleGoodMorningNotice(): void {
@@ -1719,11 +1864,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     next.setHours(9, 0, 0, 0);
     if (next.getTime() <= now.getTime()) next.setDate(next.getDate() + 1);
     morningNoticeTimer = setTimeout(() => {
-      void sendSyntheticNotice(
-        'good_morning',
-        'Good morning. It is 9:00 AM. Review the situation and decide what to do today.',
-        false,
-      );
+      void sendSyntheticNotice('good_morning', 'Recall what happened yesterday.', false);
       scheduleGoodMorningNotice();
     }, next.getTime() - now.getTime());
     morningNoticeTimer.unref();
@@ -1736,6 +1877,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
   async function summarizeCompletedRound(
     roundIndex: number,
     messages: AgentMessage[],
+    userCategory: 'user' | 'time',
   ): Promise<void> {
     const target = activeTarget();
     if (target === undefined) return;
@@ -1750,6 +1892,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         roundIndex,
         dayKey: localDayKey(new Date()),
         summary,
+        userCategory,
       });
       trimSummariesIfNeeded(store.store);
       compressOldRounds(store.store);
@@ -1771,15 +1914,18 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       persist?: boolean;
       /** False disables the automatic "Next." continuation for this turn. */
       autoNext?: boolean;
+      /** Agent pool for this turn; defaults to the main chat pool. */
+      agentPool?: AgentPool;
     },
   ): Promise<void> {
     const sessionId = run.sessionId;
+    const agentPool = input.agentPool ?? pool;
     let savedContext: AgentMessage[] | undefined;
     let agent: KolorAgent | undefined;
     let failure: unknown;
     try {
       try {
-        agent = await pool.get(sessionId, input.context, input.target);
+        agent = await agentPool.get(sessionId, input.context, input.target);
         runs.publish(run, {
           type: 'ready',
           tools: agent.tools.map((tool) => tool.name),
@@ -1813,6 +1959,10 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
           if (firstUser?.role === 'user') {
             firstUser.category = input.userCategory ?? 'user';
           }
+          const summaryCategory =
+            firstUser === undefined
+              ? input.userCategory ?? 'user'
+              : categoryOfUserMessage(firstUser);
           if (delta.length > 0) {
             const segment = store.current().segment;
             store.store.appendMessages(segment.id, delta);
@@ -1834,7 +1984,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
             const baseRound = Number(store.store.meta('clearBaseRound') ?? '0');
             const offset = Number.isFinite(baseRound) && baseRound > 0 ? baseRound : 0;
             const roundIndex = offset + splitRounds(store.store.listMessages()).length;
-            await summarizeCompletedRound(roundIndex, delta);
+            await summarizeCompletedRound(roundIndex, delta, summaryCategory);
           }
         } catch (error) {
           failure ??= error;
@@ -2415,6 +2565,7 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       await heartbeatPool.close();
       await scheduledPool.close();
       await summaryPool.close();
+      await recallPool.close();
       await pool.close();
       await new Promise<void>((resolve) => {
         server.closeAllConnections();

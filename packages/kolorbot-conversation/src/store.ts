@@ -72,6 +72,7 @@ interface RoundSummaryRow {
   round_index: number;
   day_key: string;
   summary: string;
+  user_category: string | null;
   created_at: string;
   compressed_at: string | null;
 }
@@ -180,6 +181,7 @@ export class ConversationStore {
         round_index INTEGER PRIMARY KEY,
         day_key TEXT NOT NULL,
         summary TEXT NOT NULL,
+        user_category TEXT,
         created_at TEXT NOT NULL,
         compressed_at TEXT
       );
@@ -220,6 +222,12 @@ export class ConversationStore {
       this.#db.exec(
         "UPDATE topic_tasks SET follow_up_at = created_at WHERE kind = 'followup' AND follow_up_at IS NULL",
       );
+    }
+    const summaryColumns = this.#db
+      .prepare('PRAGMA table_info(round_summaries)')
+      .all() as unknown as Array<{ name: string }>;
+    if (!summaryColumns.some((column) => column.name === 'user_category')) {
+      this.#db.exec('ALTER TABLE round_summaries ADD COLUMN user_category TEXT');
     }
   }
 
@@ -693,10 +701,12 @@ export class ConversationStore {
     roundIndex: number;
     dayKey: string;
     summary: string;
+    userCategory?: 'user' | 'time';
   }): RoundSummary {
     const roundIndex = Math.trunc(input.roundIndex);
     const dayKey = input.dayKey.trim();
     const summary = input.summary.trim();
+    const userCategory = normalizeUserCategory(input.userCategory) ?? null;
     if (!Number.isInteger(roundIndex) || roundIndex < 1) {
       throw new KolorStateError('roundIndex must be a positive integer');
     }
@@ -705,14 +715,15 @@ export class ConversationStore {
     const now = new Date().toISOString();
     this.#db
       .prepare(
-        `INSERT INTO round_summaries (round_index, day_key, summary, created_at)
-         VALUES (?, ?, ?, ?)
+        `INSERT INTO round_summaries (round_index, day_key, summary, user_category, created_at)
+         VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(round_index) DO UPDATE SET
            day_key = excluded.day_key,
            summary = excluded.summary,
+           user_category = COALESCE(excluded.user_category, round_summaries.user_category),
            created_at = excluded.created_at`,
       )
-      .run(roundIndex, dayKey, summary, now);
+      .run(roundIndex, dayKey, summary, userCategory, now);
     return this.roundSummary(roundIndex) as RoundSummary;
   }
 
@@ -721,6 +732,13 @@ export class ConversationStore {
       .prepare('SELECT * FROM round_summaries WHERE round_index = ?')
       .get(roundIndex) as unknown as RoundSummaryRow | undefined;
     return row === undefined ? undefined : toRoundSummary(row);
+  }
+
+  /** Fill in the category of a summary created before categories were stored. */
+  setRoundSummaryCategory(roundIndex: number, category: 'user' | 'time'): void {
+    this.#db
+      .prepare('UPDATE round_summaries SET user_category = ? WHERE round_index = ?')
+      .run(normalizeUserCategory(category) ?? null, Math.trunc(roundIndex));
   }
 
   listRoundSummaries(): RoundSummary[] {
@@ -918,13 +936,19 @@ function toMessage(row: MessageRow): StoredMessage {
 }
 
 function toRoundSummary(row: RoundSummaryRow): RoundSummary {
+  const userCategory = normalizeUserCategory(row.user_category ?? undefined);
   return {
     roundIndex: Number(row.round_index),
     dayKey: row.day_key,
     summary: row.summary,
+    ...(userCategory === undefined ? {} : { userCategory }),
     createdAt: row.created_at,
     ...(row.compressed_at === null ? {} : { compressedAt: row.compressed_at }),
   };
+}
+
+function normalizeUserCategory(value: string | undefined): 'user' | 'time' | undefined {
+  return value === 'user' || value === 'time' ? value : undefined;
 }
 
 function toNotification(row: NotificationRow): NotificationRecord {

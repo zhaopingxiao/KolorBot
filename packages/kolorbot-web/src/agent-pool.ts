@@ -1,4 +1,4 @@
-﻿import { createHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {
   KolorAgent,
   type AgentMessage,
@@ -9,8 +9,8 @@ import {
 import type { ModelTarget } from './providers.js';
 
 export interface AgentPoolOptions {
-  /** Built-in frame tools settings (workspace + skills root). */
-  kolorFrame?: KolorFrameOptions;
+  /** Built-in frame tools settings (workspace + skills root); false disables them. */
+  kolorFrame?: KolorFrameOptions | false;
   /** Extra local tools for each newly created agent. */
   toolsForSession?: () => ToolDefinition[];
   /** System prompt for every agent (defaults to the agent-loop one). */
