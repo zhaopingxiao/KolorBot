@@ -86,14 +86,25 @@ export function visibleMessages(store: ConversationStore): StoredMessage[] {
 
 /** A persona-only memory block, with no summaries or earlier rounds. */
 export function buildPersonaContext(persona: string): AgentMessage[] {
+  return buildMemoryContext(persona, []);
+}
+
+/** Build one `<system-memory>` message from the persona and summary lines. */
+function buildMemoryContext(
+  persona: string,
+  lines: readonly string[],
+): AgentMessage[] {
   const self = persona.trim();
-  if (self === '') return [];
-  return [
-    {
-      role: 'user',
-      content: ['<system-memory>', '## AI self (AI.md)', '', self, '</system-memory>'].join('\n'),
-    },
-  ];
+  const summaryText = lines.join('\n');
+  if (self === '' && summaryText === '') return [];
+  const sections = ['<system-memory>'];
+  if (self !== '') sections.push('## AI self (AI.md)', '', self);
+  if (summaryText !== '') {
+    if (sections.length > 1) sections.push('');
+    sections.push('## Compressed summaries', '', summaryText);
+  }
+  sections.push('</system-memory>');
+  return [{ role: 'user', content: sections.join('\n') }];
 }
 
 /**
@@ -112,14 +123,42 @@ export function trimSummariesIfNeeded(
 }
 
 /**
+ * The permanent first summary of an epoch: the boundary assistant's recall of
+ * what happened before the wake/good-morning notice. It is never evicted.
+ */
+function boundaryAnchor(
+  store: ConversationStore,
+  round: ConversationRound,
+): string | undefined {
+  const lastAssistant = [...round.messages]
+    .reverse()
+    .find((stored) => stored.message.role === 'assistant');
+  if (
+    lastAssistant?.message.role === 'assistant' &&
+    lastAssistant.message.content.trim() !== ''
+  ) {
+    const text = lastAssistant.message.content.trim();
+    return `[边界回顾 · 第 ${round.index} 轮 · ${round.dayKey}] ${
+      text.length > 12_000 ? `${text.slice(0, 12_000)}\n…（边界回顾过长，已截断）` : text
+    }`;
+  }
+  const summary = store.roundSummary(round.index);
+  return summary === undefined
+    ? undefined
+    : `[边界概括 · 第 ${summary.roundIndex} 轮 · ${summary.dayKey}] ${summary.summary}`;
+}
+
+/**
  * Build the model context.
  *
  * Before any wake/good-morning boundary: AI persona + all retained summaries
  * + the latest ten full rounds.
  *
- * After a boundary: AI persona + the latest ten full rounds from the boundary
- * onward, with no summaries at all. Hidden history remains available through
- * search-do and read-round.
+ * After a boundary: AI persona + a permanent boundary summary (the first
+ * item), the latest ten full rounds *after* the boundary, and summaries for
+ * full rounds evicted by that ten-round window. The boundary round itself is
+ * represented only by its permanent recap. Pre-boundary history remains
+ * available through search-do and read-round.
  */
 export function buildLongContext(
   store: ConversationStore,
@@ -128,8 +167,23 @@ export function buildLongContext(
 ): AgentMessage[] {
   const start = visibleStartRound(store);
   if (start !== undefined) {
-    const fullRounds = visibleRounds(store).slice(-MAX_FULL_ROUNDS);
-    const prompt = buildPersonaContext(persona);
+    const rounds = visibleRounds(store);
+    const boundary = rounds.find((round) => round.index === start);
+    const postBoundary = rounds.filter((round) => round.index > start);
+    const fullRounds = postBoundary.slice(-MAX_FULL_ROUNDS);
+    const evicted =
+      postBoundary.length > MAX_FULL_ROUNDS
+        ? postBoundary.slice(0, postBoundary.length - MAX_FULL_ROUNDS)
+        : [];
+    const lines: string[] = [];
+    const anchor = boundary === undefined ? undefined : boundaryAnchor(store, boundary);
+    if (anchor !== undefined) lines.push(anchor);
+    for (const round of evicted) {
+      const summary = store.roundSummary(round.index);
+      if (summary !== undefined) lines.push(...summaryLines([summary]));
+    }
+
+    const prompt = buildMemoryContext(persona, lines);
     for (const round of fullRounds) {
       for (const stored of round.messages) {
         const message = stored.message;
@@ -148,19 +202,7 @@ export function buildLongContext(
   const summaries = store.listRoundSummaries();
   const fullRounds = rounds.slice(-MAX_FULL_ROUNDS);
 
-  const prompt: AgentMessage[] = [];
-  const self = persona.trim();
-  const summaryText = summaryLines(summaries).join('\n');
-  if (self !== '' || summaryText !== '') {
-    const sections = ['<system-memory>'];
-    if (self !== '') sections.push('## AI self (AI.md)', '', self);
-    if (summaryText !== '') {
-      if (sections.length > 1) sections.push('');
-      sections.push('## Compressed summaries', '', summaryText);
-    }
-    sections.push('</system-memory>');
-    prompt.push({ role: 'user', content: sections.join('\n') });
-  }
+  const prompt = buildMemoryContext(persona, summaryLines(summaries));
   for (const round of fullRounds) {
     for (const stored of round.messages) {
       const message = stored.message;

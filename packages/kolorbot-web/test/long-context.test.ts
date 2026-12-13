@@ -136,7 +136,7 @@ test('trims summaries to twenty when there are more than seventy', () => {
   }
 });
 
-test('a wake boundary hides earlier rounds and every summary from the model', () => {
+test('a wake boundary replaces the boundary round with a permanent first summary', () => {
   const dir = mkdtempSync(join(tmpdir(), 'kolorbot-boundary-'));
   const store = new ConversationStore({ path: join(dir, 'conversation.db') });
   try {
@@ -164,12 +164,59 @@ test('a wake boundary hides earlier rounds and every summary from the model', ()
     const context = buildLongContext(store, 'AI persona');
     const text = context.map((message) => String(message.content)).join('\n');
     assert.match(text, /AI persona/);
-    assert.match(text, /request 2/);
+    assert.match(text, /边界回顾 · 第 2 轮/);
+    assert.match(text, /answer 2/);
     assert.match(text, /request 3/);
+    assert.match(text, /answer 3/);
+    assert.equal(text.includes('request 2'), false);
     assert.equal(text.includes('request 1'), false);
-    assert.equal(text.includes('Compressed summaries'), false);
     assert.equal(text.includes('summary 1'), false);
     assert.equal(text.includes('summary 3'), false);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
+test('after ten full rounds the second item is evicted and replaced by its summary', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kolorbot-boundary-window-'));
+  const store = new ConversationStore({ path: join(dir, 'conversation.db') });
+  try {
+    const topic = store.ensureTopic('Conversation', 'conversation');
+    const segment = store.startSegment(topic.slug);
+    store.appendMessages(segment.id, [
+      { role: 'user', content: 'wake notice' },
+      { role: 'assistant', content: '边界回顾：昨天做完了报告。', toolCalls: [] },
+    ]);
+    store.upsertRoundSummary({
+      roundIndex: 1,
+      dayKey: '2026-12-12',
+      summary: 'summary 1',
+    });
+    for (let index = 2; index <= 12; index += 1) {
+      store.appendMessages(segment.id, [
+        { role: 'user', content: `request ${index}` },
+        { role: 'assistant', content: `answer ${index}`, toolCalls: [] },
+      ]);
+      store.upsertRoundSummary({
+        roundIndex: index,
+        dayKey: '2026-12-13',
+        summary: `summary ${index}`,
+      });
+    }
+    store.setMeta('visibleFromRound', '1');
+
+    const context = buildLongContext(store, 'AI persona');
+    const text = context.map((message) => String(message.content)).join('\n');
+    assert.match(text, /边界回顾：昨天做完了报告/);
+    assert.match(text, /summary 2/);
+    assert.equal(text.includes('request 2'), false);
+    assert.equal(text.includes('answer 2'), false);
+    assert.equal(text.includes('summary 3'), false);
+    assert.match(text, /request 3/);
+    assert.match(text, /request 12/);
+    assert.equal(text.includes('wake notice'), false);
+    assert.equal(text.includes('summary 1'), false);
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });

@@ -518,7 +518,7 @@ test('wake starts a persona-only epoch with only lookup tools', async (t) => {
   );
 });
 
-test('after a boundary the normal context and UI start at the notice with no summaries', async (t) => {
+test('after a boundary the normal context starts with its summary and UI starts at the notice', async (t) => {
   const calls: CapturedModelCall[] = [];
   const model = await startModel(undefined, calls);
   t.after(() => model.close());
@@ -543,9 +543,9 @@ test('after a boundary the normal context and UI start at the notice with no sum
   const allText = normal.messages.map((message) => String(message.content)).join('\n');
   assert.equal(allText.includes('边界前的隐藏消息'), false);
   assert.equal(allText.includes('边界前的隐藏概括。'), false);
-  assert.equal(allText.includes('Compressed summaries'), false);
+  assert.match(allText, /Compressed summaries/);
+  assert.match(allText, /边界回顾 · 第/);
   assert.match(allText, /测试 AI/);
-  assert.match(allText, /"wake"/);
   assert.match(allText, /边界后的消息/);
 
   const view = await conversation(app);
