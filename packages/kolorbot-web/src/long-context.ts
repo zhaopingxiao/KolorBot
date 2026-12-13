@@ -261,6 +261,30 @@ export function newTurnMessages(
   return exported.slice(prefixLength);
 }
 
+/** Parse a notice JSON payload stored in a user-role message. */
+function noticeContent(
+  content: unknown,
+): { name: string; about: string } | undefined {
+  if (typeof content !== 'string') return undefined;
+  const raw = content.trim();
+  if (!raw.startsWith('{')) return undefined;
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (value === null || typeof value !== 'object') return undefined;
+    const record = value as Record<string, unknown>;
+    if (
+      record.type === 'notice' &&
+      typeof record.name === 'string' &&
+      typeof record.about === 'string'
+    ) {
+      return { name: record.name, about: record.about };
+    }
+  } catch {
+    // A normal user message that starts with `{` is not a notice.
+  }
+  return undefined;
+}
+
 /** One round summary prompt. */
 export function buildRoundSummaryPrompt(
   roundIndex: number,
@@ -268,7 +292,12 @@ export function buildRoundSummaryPrompt(
 ): string {
   const transcript = messages
     .map((message) => {
-      if (message.role === 'user') return `用户：${message.content}`;
+      if (message.role === 'user') {
+        const notice = noticeContent(message.content);
+        return notice === undefined
+          ? `用户：${message.content}`
+          : `系统通知（由系统发出，不是用户）[${notice.name}]：${notice.about}`;
+      }
       if (message.role === 'assistant') {
         const calls =
           message.toolCalls === undefined
@@ -284,7 +313,8 @@ export function buildRoundSummaryPrompt(
     .slice(0, 24_000);
   return [
     `请概括第 ${roundIndex} 轮对话。`,
-    '用第三人称中文写 1 到 3 句，必须包含：用户想做什么、采用的方法或关键工具、最终结果或产物路径、未完成或阻塞。',
+    '用第三人称中文写 1 到 3 句，必须包含：本轮由用户还是系统通知触发、用户想做什么（仅限用户轮次）、采用的方法或关键工具、最终结果或产物路径、未完成或阻塞。',
+    '如果记录中出现“系统通知（由系统发出，不是用户）”，那表示通知由系统运行时自动发出，绝对不是用户发出的消息。必须写成“系统通知”“系统触发”或“系统发出”，不能写成“用户要求”“用户发送”“用户说”等，也不要给系统通知编造用户需求。',
     '不要标题、不要评价、不要寒暄、不要复制大段原文。',
     '示例：用户让我制作自我介绍视频，我通过下载 Node 库的方式，结合系统提示词和 AI 人设，制作了一个 Remotion 视频，成品在 out/introduceself.mp4。',
     '',

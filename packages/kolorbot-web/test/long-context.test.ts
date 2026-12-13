@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { ConversationStore } from 'kolorbot-conversation';
-import { buildLongContext, buildPersonaContext, compressOldRounds, localDayKey, splitRounds, trimSummariesIfNeeded, visibleMessages, visibleStartRound } from '../src/long-context.js';
+import { buildLongContext, buildPersonaContext, buildRoundSummaryPrompt, compressOldRounds, localDayKey, splitRounds, trimSummariesIfNeeded, visibleMessages, visibleStartRound } from '../src/long-context.js';
 
 test('keeps the persona and last ten rounds with compressed summaries on top', () => {
   const dir = mkdtempSync(join(tmpdir(), 'kolorbot-long-context-'));
@@ -230,6 +230,23 @@ test('persona context contains no summaries or rounds', () => {
   assert.match(text, /AI persona/);
   assert.equal(text.includes('summary'), false);
   assert.equal(text.includes('request'), false);
+});
+
+test('round summary prompt marks notices as system-originated, not user', () => {
+  const prompt = buildRoundSummaryPrompt(7, [
+    {
+      role: 'user',
+      content: JSON.stringify({
+        type: 'notice',
+        name: 'wake',
+        about: 'You have just woken up.',
+      }),
+    },
+    { role: 'assistant', content: '我回顾了这段时间。', toolCalls: [] },
+  ]);
+  assert.match(prompt, /系统通知（由系统发出，不是用户）\[wake\]/);
+  assert.doesNotMatch(prompt, /用户：\{"type":"notice"/);
+  assert.match(prompt, /不能写成“用户要求”/);
 });
 
 test('keeps the user category when a summary survives /clear', () => {
