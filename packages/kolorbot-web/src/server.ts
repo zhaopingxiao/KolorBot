@@ -26,7 +26,7 @@ import { createProjectTools,
 import { createNotificationTools } from './notification-tools.js';
 import {
   buildLongContext,
-  buildRecallContext,
+  buildPersonaContext,
   buildRoundSummaryPrompt,
   compressOldRounds,
   localDayKey,
@@ -34,6 +34,8 @@ import {
   roundByNumber,
   splitRounds,
   trimSummariesIfNeeded,
+  visibleMessages,
+  visibleStartRound,
   yesterdayKey,
 } from './long-context.js';
 import { createSearchTool, createRoundReaderTool } from './search-tool.js';
@@ -138,19 +140,21 @@ const KOLOR_SYSTEM_PROMPT = [
   '',
   'This is one long conversation. There are no topics, segments, diaries, projects, heartbeat queues or scheduled projects. Earlier rounds may only exist as compressed summaries.',
   'Some user messages are system notices encoded as JSON: {"type":"notice","name":"...","about":"..."}. They are not the human speaking; follow the notice content. next_do means continue the current task. task_done means a background task finished and should be reviewed.',
-  'The context begins with the AI persona and summaries, followed by the latest full rounds. If you do not remember something, call search-do({ query }) to search all stored round summaries; then call read-round({ round_index }) to read that round\'s complete user/assistant/tool dialogue.',
+  'A wake or good_morning notice starts a new visible epoch: messages and summaries before that notice are hidden from the chat UI and from your context. After such a boundary, the context contains the AI persona and only the latest full rounds from the notice onward, with no summaries. The hidden history stays searchable: call search-do({ query }) for keywords, or search-do({ day: "YYYY-MM-DD" }) / search-do({ since, until }) for a period; then call read-round({ round_index }) to read a complete user/assistant/tool round.',
   'send_notification writes a Markdown message to the Notifications page when the user asks for a notification.',
   'Finish what you start: do not end a turn with a promise to do something later, and do not stop after a plan or a partial implementation. Keep calling tools and verifying until the task is actually done, then report briefly. Only stop early when you need information or permission from the user.',
 ].join('\n');
 
 /**
- * Wake and good-morning notices are recall-only turns. This agent has no tools
- * at all, so it cannot accidentally continue work after remembering.
+ * Wake and good-morning are recall-only epoch starts. The context is the
+ * persona plus the notice; the only tools are summary search and full-round
+ * reading, so the turn can remember but cannot continue work.
  */
 const KOLOR_RECALL_SYSTEM_PROMPT = [
-  'You are KolorBot in a recall-only turn.',
-  'The context contains the AI persona and only the summaries selected for the requested period. There are no full rounds and no tools. Do not call tools (none are available), continue tasks, make plans, modify files, send notifications, or promise any follow-up.',
-  'Answer in concise first-person Chinese. Recall what you did in the requested period from the summaries only. If the summaries are missing or insufficient, say so plainly instead of inventing details.',
+  'You are KolorBot starting a new visible epoch with a wake or good-morning notice.',
+  'The context contains the AI persona and this notice only. Earlier messages and summaries are intentionally hidden, but they remain stored.',
+  'Your only tools are search-do (search stored summaries by keyword, day, or time range) and read-round (read one full round by number). Use them to recall the requested period. Do not do anything else: no other tools exist, so do not continue tasks, make plans, modify files, send notifications, or promise any follow-up.',
+  'Answer in concise first-person Chinese. Recall what you did in the requested period from the summaries and full rounds you retrieve. If the records are missing or insufficient, say so plainly instead of inventing details.',
 ].join('\n');
 
 
@@ -348,11 +352,15 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
 
   /**
    * Isolated agent for wake/good-morning recall. It deliberately has no frame
-   * tools and no extra tools, so a recall turn cannot turn into more work.
+   * or notification tools: only summary search and full-round reading, so a
+   * recall turn cannot turn into more work.
    */
   const recallPool = new AgentPool({
     systemPrompt: KOLOR_RECALL_SYSTEM_PROMPT,
-    toolsForSession: () => [],
+    toolsForSession: () => [
+      ...createSearchTool(store.store),
+      ...createRoundReaderTool(store.store),
+    ],
     kolorFrame: false,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
   });
@@ -568,8 +576,9 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
 
     if (pathname === '/api/conversation' && method === 'GET') {
       const current = store.current();
+      const view = store.view();
       sendJson(response, 200, {
-        conversation: store.view(),
+        conversation: { ...view, messages: visibleMessages(store.store) },
         current: { topic: current.topic, segment: current.segment },
       });
       return;
@@ -1320,9 +1329,9 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     const session = store.require(store.id);
     await pool.ensureSignature();
 
-    // Wake and good-morning are recall-only: replace the caller's wording with
-    // the canonical instruction and restrict the context to the requested
-    // summaries. The tool-less agent in driveTurn enforces "nothing else".
+    // Wake and good-morning start a new visible epoch: replace the caller's
+    // wording with the canonical instruction, give the model only the persona,
+    // and let it retrieve the requested period with the two lookup tools.
     const recall = noticeName === undefined ? undefined : buildRecallPlan(noticeName, new Date());
     if (recall !== undefined) {
       text = JSON.stringify({
@@ -1349,7 +1358,10 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       throw new HttpError(409, 'the conversation already has a running turn');
     }
 
-    const context = recall?.context ?? buildLongContext(store.store, memory.self().content);
+    const context =
+      recall === undefined
+        ? buildLongContext(store.store, memory.self().content)
+        : buildPersonaContext(memory.self().content);
 
     const run = ((): Run => {
       try {
@@ -1369,7 +1381,9 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         message: outgoing,
         userCategory,
         autoNext: autoNext && !commandTurn && recall === undefined,
-        ...(recall === undefined ? {} : { agentPool: recallPool }),
+        ...(recall === undefined
+          ? {}
+          : { agentPool: recallPool, startBoundary: true }),
       });
     } catch (error) {
       if (runs.isRunning(session.id)) runs.finish(run, 'error', error);
@@ -1749,36 +1763,26 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
   }
 
   interface RecallPlan {
-    context: AgentMessage[];
     about: string;
     markWake: boolean;
     at: Date;
   }
 
   /**
-   * Build the context for a recall-only notice:
-   * - good_morning sees exactly yesterday's summaries.
-   * - wake sees exactly the summaries created since the previous wake.
-   * No recent full rounds are included, and the caller uses a tool-less agent.
+   * Build a recall-only boundary notice. The notice opens a new visible epoch;
+   * the model gets only the persona and this notice, then uses search-do and
+   * read-round to retrieve the summaries and full rounds for the period.
    */
   function buildRecallPlan(name: string, now: Date): RecallPlan | undefined {
     if (name !== 'wake' && name !== 'good_morning') return undefined;
-    const persona = memory.self().content;
-    const summaries = store.store.listRoundSummaries();
 
     if (name === 'good_morning') {
       const day = yesterdayKey(now);
-      const selected = summaries.filter((summary) => summary.dayKey === day);
       return {
-        context: buildRecallContext(
-          persona,
-          selected,
-          `昨天的概括（${day}）`,
-          `（没有找到 ${day} 的轮次概括。）`,
-        ),
         about: [
-          `早上好。现在是 9:00。请只根据昨天（${day}）的轮次概括，回忆你昨天做了什么。`,
-          '不要做任何其他事情：不要调用工具、继续任务、制定计划、修改文件、发送通知或承诺后续行动。',
+          `早上好。现在是 9:00。可见对话从这条通知开始，之前的消息和概括都不在上下文中。`,
+          `请用 search-do({ day: "${day}" }) 查昨天（${day}）的全部轮次概括，需要细节时用 read-round 读取对应轮次，然后回忆你昨天做了什么。`,
+          '不要做任何其他事情：不要继续任务、制定计划、修改文件、发送通知或承诺后续行动。',
           '用第一人称简洁回答。',
         ].join(''),
         markWake: false,
@@ -1787,26 +1791,16 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
     }
 
     const since = lastWakeAt();
-    const selected =
-      since === undefined
-        ? summaries
-        : summaries.filter((summary) => {
-            const createdAt = Date.parse(summary.createdAt);
-            return Number.isFinite(createdAt) && createdAt >= since.getTime();
-          });
     const from = since === undefined ? '最开始' : formatLocalDateTime(since);
     const until = formatLocalDateTime(now);
     const range = since === undefined ? `${from}至 ${until}` : `${from} 至 ${until}`;
+    const sinceArg = since === undefined ? '1970-01-01T00:00:00.000Z' : since.toISOString();
+    const untilArg = now.toISOString();
     return {
-      context: buildRecallContext(
-        persona,
-        selected,
-        `上次唤醒以来的概括（${range}）`,
-        '（没有找到这个时间段的轮次概括。）',
-      ),
       about: [
-        `你刚刚醒来。请只根据这段范围的轮次概括（${range}），回忆你在这段时间做了什么。`,
-        '不要做任何其他事情：不要调用工具、继续任务、制定计划、修改文件、发送通知或承诺后续行动。',
+        `你刚刚醒来。可见对话从这条通知开始，之前的消息和概括都不在上下文中。`,
+        `请用 search-do({ since: "${sinceArg}", until: "${untilArg}" }) 查这段范围（${range}）的全部轮次概括，需要细节时用 read-round 读取对应轮次，然后回忆你在这段时间做了什么。`,
+        '不要做任何其他事情：不要继续任务、制定计划、修改文件、发送通知或承诺后续行动。',
         '用第一人称简洁回答。',
       ].join(''),
       markWake: true,
@@ -1894,7 +1888,9 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
         summary,
         userCategory,
       });
-      trimSummariesIfNeeded(store.store);
+      if (visibleStartRound(store.store) === undefined) {
+        trimSummariesIfNeeded(store.store);
+      }
       compressOldRounds(store.store);
     } catch (error) {
       options.logger?.(`round summary ${roundIndex} failed`, error);
@@ -1916,6 +1912,8 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
       autoNext?: boolean;
       /** Agent pool for this turn; defaults to the main chat pool. */
       agentPool?: AgentPool;
+      /** Start a new visible epoch with this turn's first round. */
+      startBoundary?: boolean;
     },
   ): Promise<void> {
     const sessionId = run.sessionId;
@@ -1963,9 +1961,19 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
             firstUser === undefined
               ? input.userCategory ?? 'user'
               : categoryOfUserMessage(firstUser);
+          const baseRound = Number(store.store.meta('clearBaseRound') ?? '0');
+          const offset = Number.isFinite(baseRound) && baseRound > 0 ? baseRound : 0;
+          const roundsBefore = splitRounds(store.store.listMessages()).length;
           if (delta.length > 0) {
             const segment = store.current().segment;
             store.store.appendMessages(segment.id, delta);
+          }
+          if (
+            input.startBoundary === true &&
+            delta.length > 0 &&
+            firstUser?.role === 'user'
+          ) {
+            store.store.setMeta('visibleFromRound', String(offset + roundsBefore + 1));
           }
           const updated = store.require(sessionId);
           savedContext = context;
@@ -1981,8 +1989,6 @@ export async function createKolorWebServer(options: KolorWebOptions = {}): Promi
             },
           });
           if (!cancelled && delta.length > 0) {
-            const baseRound = Number(store.store.meta('clearBaseRound') ?? '0');
-            const offset = Number.isFinite(baseRound) && baseRound > 0 ? baseRound : 0;
             const roundIndex = offset + splitRounds(store.store.listMessages()).length;
             await summarizeCompletedRound(roundIndex, delta, summaryCategory);
           }

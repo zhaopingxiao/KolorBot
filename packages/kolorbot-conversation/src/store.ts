@@ -488,7 +488,7 @@ export class ConversationStore {
     );
     this.#db
       .prepare(
-        "DELETE FROM conversation_meta WHERE key IN ('longContextDay', 'longContextStartRound', 'clearBaseRound')",
+        "DELETE FROM conversation_meta WHERE key IN ('longContextDay', 'longContextStartRound', 'clearBaseRound', 'visibleFromRound')",
       )
       .run();
   }
@@ -519,7 +519,9 @@ export class ConversationStore {
     const baseRound = Math.max(kept.at(-1)?.roundIndex ?? 0, this.maxArchivedRound());
     this.setMeta('clearBaseRound', String(baseRound));
     this.#db
-      .prepare("DELETE FROM conversation_meta WHERE key IN ('longContextDay', 'longContextStartRound')")
+      .prepare(
+        "DELETE FROM conversation_meta WHERE key IN ('longContextDay', 'longContextStartRound', 'visibleFromRound')",
+      )
       .run();
     return {
       kept: kept.length,

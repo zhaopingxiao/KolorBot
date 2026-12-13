@@ -48,6 +48,54 @@ function summaryLines(summaries: readonly RoundSummary[]): string[] {
   );
 }
 
+function roundOffset(store: ConversationStore): number {
+  const base = Number(store.meta('clearBaseRound') ?? '0');
+  return Number.isFinite(base) && base > 0 ? base : 0;
+}
+
+/**
+ * First round of the current visible epoch. A wake/good-morning turn sets this
+ * to its own round; messages and summaries before it stay in the database for
+ * the search/read tools, but are hidden from the UI and the model context.
+ */
+export function visibleStartRound(store: ConversationStore): number | undefined {
+  const value = Number(store.meta('visibleFromRound') ?? '0');
+  return Number.isFinite(value) && value > 0 ? Math.trunc(value) : undefined;
+}
+
+/** Every stored round with its stable conversation round number. */
+function indexedRounds(store: ConversationStore): ConversationRound[] {
+  const offset = roundOffset(store);
+  return splitRounds(store.listMessages()).map((round) => ({
+    ...round,
+    index: offset + round.index,
+  }));
+}
+
+/** Rounds visible after the latest wake/good-morning boundary. */
+export function visibleRounds(store: ConversationStore): ConversationRound[] {
+  const start = visibleStartRound(store);
+  const rounds = indexedRounds(store);
+  return start === undefined ? rounds : rounds.filter((round) => round.index >= start);
+}
+
+/** Flat stored messages for the visible chat UI. */
+export function visibleMessages(store: ConversationStore): StoredMessage[] {
+  return visibleRounds(store).flatMap((round) => round.messages);
+}
+
+/** A persona-only memory block, with no summaries or earlier rounds. */
+export function buildPersonaContext(persona: string): AgentMessage[] {
+  const self = persona.trim();
+  if (self === '') return [];
+  return [
+    {
+      role: 'user',
+      content: ['<system-memory>', '## AI self (AI.md)', '', self, '</system-memory>'].join('\n'),
+    },
+  ];
+}
+
 /**
  * When more than 70 summaries are in the conversation, keep only the latest
  * 20. This replaces both the old "next day" and 1 MiB rules.
@@ -64,24 +112,39 @@ export function trimSummariesIfNeeded(
 }
 
 /**
- * Build the model context: AI persona + all retained summaries at the very
- * top, followed by the latest ten full rounds. Summaries are never evicted
- * just because the local day changed; they are trimmed only when there are
- * more than 70 summaries.
+ * Build the model context.
+ *
+ * Before any wake/good-morning boundary: AI persona + all retained summaries
+ * + the latest ten full rounds.
+ *
+ * After a boundary: AI persona + the latest ten full rounds from the boundary
+ * onward, with no summaries at all. Hidden history remains available through
+ * search-do and read-round.
  */
 export function buildLongContext(
   store: ConversationStore,
   persona: string,
   _now: Date = new Date(),
 ): AgentMessage[] {
-  const clearBaseRound = Number(store.meta('clearBaseRound') ?? '0');
-  const offset = Number.isFinite(clearBaseRound) && clearBaseRound > 0 ? clearBaseRound : 0;
+  const start = visibleStartRound(store);
+  if (start !== undefined) {
+    const fullRounds = visibleRounds(store).slice(-MAX_FULL_ROUNDS);
+    const prompt = buildPersonaContext(persona);
+    for (const round of fullRounds) {
+      for (const stored of round.messages) {
+        const message = stored.message;
+        prompt.push(
+          message.role === 'user'
+            ? { role: 'user', content: message.content }
+            : message,
+        );
+      }
+    }
+    return prompt;
+  }
+
   trimSummariesIfNeeded(store);
-  const messages = store.listMessages();
-  const rounds = splitRounds(messages).map((round) => ({
-    ...round,
-    index: offset + round.index,
-  }));
+  const rounds = visibleRounds(store);
   const summaries = store.listRoundSummaries();
   const fullRounds = rounds.slice(-MAX_FULL_ROUNDS);
 
@@ -113,35 +176,12 @@ export function buildLongContext(
   return prompt;
 }
 
-/**
- * Build a recall-only context: the persona plus exactly the selected
- * summaries, with no recent full rounds. Used by wake and good-morning
- * notices so the model can only look back at the requested period.
- */
-export function buildRecallContext(
-  persona: string,
-  summaries: readonly RoundSummary[],
-  heading: string,
-  emptyText: string,
-): AgentMessage[] {
-  const self = persona.trim();
-  const summaryText = summaryLines(summaries).join('\n');
-  const sections = ['<system-memory>'];
-  if (self !== '') sections.push('## AI self (AI.md)', '', self);
-  if (self !== '') sections.push('');
-  sections.push(`## ${heading}`, '');
-  sections.push(summaryText === '' ? emptyText : summaryText);
-  sections.push('</system-memory>');
-  return [{ role: 'user', content: sections.join('\n') }];
-}
-
 /** Full stored messages for one round number (undefined when cleared/unknown). */
 export function roundByNumber(
   store: ConversationStore,
   roundIndex: number,
 ): ConversationRound | undefined {
-  const base = Number(store.meta('clearBaseRound') ?? '0');
-  const offset = Number.isFinite(base) && base > 0 ? base : 0;
+  const offset = roundOffset(store);
   const local = Math.trunc(roundIndex) - offset;
   if (!Number.isFinite(roundIndex) || local < 1) return undefined;
   const rounds = splitRounds(store.listMessages());
@@ -153,8 +193,7 @@ export function roundByNumber(
 /** Mark every round older than the last `keep` full rounds as compressed. */
 export function compressOldRounds(store: ConversationStore, keep = MAX_FULL_ROUNDS): number[] {
   const total = splitRounds(store.listMessages()).length;
-  const base = Number(store.meta('clearBaseRound') ?? '0');
-  const offset = Number.isFinite(base) && base > 0 ? base : 0;
+  const offset = roundOffset(store);
   const marked: number[] = [];
   for (let local = 1; local <= total - keep; local += 1) {
     const index = offset + local;

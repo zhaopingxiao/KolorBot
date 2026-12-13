@@ -21,9 +21,14 @@ interface ChatMessage {
   content: unknown;
 }
 
+interface CapturedTool {
+  type: string;
+  function: { name: string };
+}
+
 interface CapturedModelCall {
   messages: ChatMessage[];
-  tools: unknown[];
+  tools: CapturedTool[];
 }
 
 /** A model that answers topic-classification JSON and normal chat SSE. */
@@ -36,7 +41,7 @@ async function startModel(
     for await (const chunk of request) chunks.push(Buffer.from(chunk as Buffer));
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
       messages?: ChatMessage[];
-      tools?: unknown[];
+      tools?: CapturedTool[];
     };
     const messages = body.messages ?? [];
     calls?.push({ messages, tools: body.tools ?? [] });
@@ -401,7 +406,7 @@ test('tags wake and good_morning notices as time', async (t) => {
   );
 });
 
-test('good_morning gives the model only yesterday summaries and no tools', async (t) => {
+test('good_morning starts a persona-only epoch with only lookup tools', async (t) => {
   const calls: CapturedModelCall[] = [];
   const model = await startModel(undefined, calls);
   t.after(() => model.close());
@@ -417,27 +422,54 @@ test('good_morning gives the model only yesterday summaries and no tools', async
   });
   await postNotice(app, 'good_morning');
 
-  const recall = calls.find(
-    (call) =>
-      call.tools.length === 0 &&
-      call.messages.some((message) => String(message.content).includes('"good_morning"')),
+  const recall = calls.find((call) =>
+    call.messages.some((message) => String(message.content).includes('"good_morning"')),
   );
   assert.ok(recall !== undefined);
+  assert.deepEqual(
+    recall.tools.map((tool) => tool.function.name).sort(),
+    ['read-round', 'search-do'],
+  );
   const memory = recall.messages.find(
     (message) =>
       message.role === 'user' && String(message.content).includes('<system-memory>'),
   );
   assert.ok(memory !== undefined);
   const memoryText = String(memory.content);
-  assert.match(memoryText, /昨天完成了一份报告/);
-  assert.match(memoryText, new RegExp(day));
+  assert.match(memoryText, /测试 AI/);
+  assert.equal(memoryText.includes('昨天完成了一份报告'), false);
   assert.equal(memoryText.includes('今天的完整对话不能进入回忆上下文'), false);
-  assert.doesNotMatch(memoryText, /第 1 轮/);
+  assert.equal(memoryText.includes('Compressed summaries'), false);
   const system = recall.messages.find((message) => message.role === 'system');
-  assert.match(String(system?.content), /recall-only/);
+  assert.match(String(system?.content), /new visible epoch/);
+  const notice = recall.messages
+    .filter((message) => message.role === 'user')
+    .map((message) => {
+      try {
+        return JSON.parse(String(message.content)) as { name?: string; about?: string };
+      } catch {
+        return {};
+      }
+    })
+    .find((value) => value.name === 'good_morning');
+  assert.match(notice?.about ?? '', /search-do/);
+  assert.match(notice?.about ?? '', new RegExp(day));
+
+  const view = await conversation(app);
+  assert.equal(
+    view.messages.some((entry) =>
+      String(entry.message.content).includes('今天的完整对话不能进入回忆上下文'),
+    ),
+    false,
+  );
+  assert.ok(
+    view.messages.some((entry) =>
+      String(entry.message.content).includes('"good_morning"'),
+    ),
+  );
 });
 
-test('wake gives the model only summaries since the previous wake and no tools', async (t) => {
+test('wake starts a persona-only epoch with only lookup tools', async (t) => {
   const calls: CapturedModelCall[] = [];
   const model = await startModel(undefined, calls);
   t.after(() => model.close());
@@ -455,24 +487,96 @@ test('wake gives the model only summaries since the previous wake and no tools',
   });
   await postNotice(app, 'wake');
 
-  const recall = calls.find(
-    (call) =>
-      call.tools.length === 0 &&
-      call.messages.some((message) => String(message.content).includes('"wake"')),
+  const recall = calls.find((call) =>
+    call.messages.some((message) => String(message.content).includes('"wake"')),
   );
   assert.ok(recall !== undefined);
+  assert.deepEqual(
+    recall.tools.map((tool) => tool.function.name).sort(),
+    ['read-round', 'search-do'],
+  );
   const memory = recall.messages.find(
     (message) =>
       message.role === 'user' && String(message.content).includes('<system-memory>'),
   );
   assert.ok(memory !== undefined);
   const memoryText = String(memory.content);
-  assert.match(memoryText, /上次唤醒之后完成了第一版/);
+  assert.match(memoryText, /测试 AI/);
+  assert.equal(memoryText.includes('上次唤醒之后完成了第一版'), false);
   assert.equal(memoryText.includes('唤醒前的完整对话'), false);
-  assert.match(memoryText, /上次唤醒以来的概括/);
+  assert.equal(memoryText.includes('Compressed summaries'), false);
   const updated = app.store.store.meta('lastWakeAt');
   assert.ok(updated !== undefined);
   assert.ok(Date.parse(updated) >= beforeWake.getTime());
+
+  const view = await conversation(app);
+  assert.equal(
+    view.messages.some((entry) =>
+      String(entry.message.content).includes('唤醒前的完整对话'),
+    ),
+    false,
+  );
+});
+
+test('after a boundary the normal context and UI start at the notice with no summaries', async (t) => {
+  const calls: CapturedModelCall[] = [];
+  const model = await startModel(undefined, calls);
+  t.after(() => model.close());
+  const { app } = await tempApp(t, model.url);
+
+  await postChat(app, '边界前的隐藏消息');
+  app.store.store.upsertRoundSummary({
+    roundIndex: 50,
+    dayKey: '2026-12-13',
+    summary: '边界前的隐藏概括。',
+    userCategory: 'user',
+  });
+  await postNotice(app, 'wake');
+  await postChat(app, '边界后的消息');
+
+  const normal = calls.find((call) =>
+    call.messages.some(
+      (message) => message.role === 'user' && message.content === '边界后的消息',
+    ),
+  );
+  assert.ok(normal !== undefined);
+  const allText = normal.messages.map((message) => String(message.content)).join('\n');
+  assert.equal(allText.includes('边界前的隐藏消息'), false);
+  assert.equal(allText.includes('边界前的隐藏概括。'), false);
+  assert.equal(allText.includes('Compressed summaries'), false);
+  assert.match(allText, /测试 AI/);
+  assert.match(allText, /"wake"/);
+  assert.match(allText, /边界后的消息/);
+
+  const view = await conversation(app);
+  const visibleText = view.messages
+    .map((entry) => String(entry.message.content))
+    .join('\n');
+  assert.equal(visibleText.includes('边界前的隐藏消息'), false);
+  assert.equal(visibleText.includes('边界前的隐藏概括。'), false);
+  assert.match(visibleText, /"wake"/);
+  assert.match(visibleText, /边界后的消息/);
+});
+
+test('every wake advances the visible chat boundary', async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  const { app } = await tempApp(t, model.url);
+
+  await postChat(app, '第一段隐藏消息');
+  await postNotice(app, 'wake');
+  await postChat(app, '两段之间的消息');
+  await postNotice(app, 'wake');
+  await postChat(app, '最新一段消息');
+
+  const view = await conversation(app);
+  const visibleText = view.messages
+    .map((entry) => String(entry.message.content))
+    .join('\n');
+  assert.equal(visibleText.includes('第一段隐藏消息'), false);
+  assert.equal(visibleText.includes('两段之间的消息'), false);
+  assert.match(visibleText, /"wake"/);
+  assert.match(visibleText, /最新一段消息/);
 });
 
 test('task summaries expose the category of the round user message', async (t) => {

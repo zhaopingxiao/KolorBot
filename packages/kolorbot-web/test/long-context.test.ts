@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { ConversationStore } from 'kolorbot-conversation';
-import { buildLongContext, buildRecallContext, compressOldRounds, localDayKey, splitRounds, trimSummariesIfNeeded } from '../src/long-context.js';
+import { buildLongContext, buildPersonaContext, compressOldRounds, localDayKey, splitRounds, trimSummariesIfNeeded, visibleMessages, visibleStartRound } from '../src/long-context.js';
 
 test('keeps the persona and last ten rounds with compressed summaries on top', () => {
   const dir = mkdtempSync(join(tmpdir(), 'kolorbot-long-context-'));
@@ -136,28 +136,53 @@ test('trims summaries to twenty when there are more than seventy', () => {
   }
 });
 
-test('recall context contains only the selected summaries and the persona', () => {
-  const context = buildRecallContext(
-    'AI persona',
-    [
-      {
-        roundIndex: 3,
+test('a wake boundary hides earlier rounds and every summary from the model', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kolorbot-boundary-'));
+  const store = new ConversationStore({ path: join(dir, 'conversation.db') });
+  try {
+    const topic = store.ensureTopic('Conversation', 'conversation');
+    const segment = store.startSegment(topic.slug);
+    for (let index = 1; index <= 3; index += 1) {
+      store.appendMessages(segment.id, [
+        { role: 'user', content: `request ${index}` },
+        { role: 'assistant', content: `answer ${index}`, toolCalls: [] },
+      ]);
+      store.upsertRoundSummary({
+        roundIndex: index,
         dayKey: '2026-12-12',
-        summary: '昨天做完了视频。',
-        userCategory: 'user',
-        createdAt: '2026-12-12T10:00:00.000Z',
-      },
-    ],
-    '昨天的概括（2026-12-12）',
-    '（没有找到概括。）',
-  );
+        summary: `summary ${index}`,
+      });
+    }
+    store.setMeta('visibleFromRound', '2');
+
+    assert.equal(visibleStartRound(store), 2);
+    assert.deepEqual(
+      visibleMessages(store).map((message) => message.message.content),
+      ['request 2', 'answer 2', 'request 3', 'answer 3'],
+    );
+
+    const context = buildLongContext(store, 'AI persona');
+    const text = context.map((message) => String(message.content)).join('\n');
+    assert.match(text, /AI persona/);
+    assert.match(text, /request 2/);
+    assert.match(text, /request 3/);
+    assert.equal(text.includes('request 1'), false);
+    assert.equal(text.includes('Compressed summaries'), false);
+    assert.equal(text.includes('summary 1'), false);
+    assert.equal(text.includes('summary 3'), false);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
+test('persona context contains no summaries or rounds', () => {
+  const context = buildPersonaContext('AI persona');
   assert.equal(context.length, 1);
-  assert.equal(context[0]?.role, 'user');
   const text = String(context[0]?.content);
   assert.match(text, /AI persona/);
-  assert.match(text, /昨天做完了视频/);
-  assert.match(text, /昨天的概括/);
-  assert.equal(text.includes('今天做了什么'), false);
+  assert.equal(text.includes('summary'), false);
+  assert.equal(text.includes('request'), false);
 });
 
 test('keeps the user category when a summary survives /clear', () => {
@@ -173,9 +198,11 @@ test('keeps the user category when a summary survives /clear', () => {
       });
     }
     assert.equal(store.roundSummary(2)?.userCategory, 'time');
+    store.setMeta('visibleFromRound', '2');
     store.clearFullRoundsKeepSummaries(2);
     assert.equal(store.roundSummary(2)?.userCategory, 'time');
     assert.equal(store.listRoundSummaries().length, 2);
+    assert.equal(visibleStartRound(store), undefined);
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
