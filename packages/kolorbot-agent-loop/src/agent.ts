@@ -30,6 +30,12 @@ import { shortId } from './util/id.js';
 export interface KolorFrameOptions {
   /** Workspace root for file/bash tools. Defaults to `process.cwd()`. */
   root?: string;
+  /**
+   * Exact file paths outside `root` that read_file/write_file may access.
+   * The Web app uses this for `<agentRoot>/AI.md`, which lives beside the
+   * default workspace rather than inside it.
+   */
+  allowedFiles?: string[];
   /** Skills directory; defaults to `~/.agents/skills`. */
   skillsRoot?: string;
   /** Extra skills areas searched by the `skills` tool (user / built-in). */
@@ -449,6 +455,7 @@ export class KolorAgent {
     const settings = typeof option === 'object' ? option : {};
     const context: FrameContext = {
       root: settings.root ?? process.cwd(),
+      ...(settings.allowedFiles === undefined ? {} : { allowedFiles: settings.allowedFiles }),
       ...(settings.skillsRoot === undefined ? {} : { skillsRoot: settings.skillsRoot }),
       ...(settings.extraSkillRoots === undefined
         ? {}

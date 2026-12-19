@@ -1,124 +1,103 @@
-﻿# kolorbot-web
+# kolorbot-web
 
-KolorBot 的本地 Web 聊天界面：会话管理、MCP 列表、技能（skills），默认带 **KolorFrame** 文件/bash/技能工具。
+KolorBot 的本地 Web 服务与前端：**单条长对话 + 每轮摘要 + 可见 epoch + 新定时触发 + 技能 Do + 模型提供商**。当前 `main`（`a8e9e95`，2026-12-19）已经不是旧的多会话/话题日历/MCP 面板版本；完整语义、数据结构和 API 以仓库根 [README.md](../../README.md) 与 [HANDOFF.md](../../HANDOFF.md) 为准。
 
 ## 启动
 
-```bash
-# 在 KolorBot 仓库根目录
+```powershell
+cd D:\code\kolorbot
 pnpm install
-DEEPSEEK_API_KEY=sk-... npm run web
+pnpm build
+pnpm test
+npm run web                 # tsx 直接跑源码（无需先 build）
+npm run web:dist            # 构建后跑 dist
+npm run web -- --host 127.0.0.1 --port 8080
 ```
 
-Windows PowerShell：
+- 默认监听 `127.0.0.1:3399`，无鉴权。`--host 0.0.0.0` 会暴露到所有网卡。
+- 无 CLI `--port` 且 `KOLOR_WEB_PORT` 为空时端口回退 `3399 -> 3420 -> 随机空闲端口`；显式端口不回退，`--port 0` 由 OS 选。CLI 参数优先于环境变量。CLI 只支持 `run web`（裸 `--host/--port` 为简写）。
+- 没有内置默认模型。启动后打开 Web，在侧栏「模型」添加提供商；或者显式设置三项环境变量 `KOLOR_API_URL` + `KOLOR_API_MODEL` + key 才出现「环境变量 · 模型」回退。
+- `restart.cmd` / `scripts/restart.ps1` 默认绑 Tailscale 地址 `100.87.104.6:3399`（不是 127.0.0.1），未给 `-Port` 时按 3399→3420→随机选，用 tsx 跑源码，日志 `logs/kolorbot-web.log`；成功启动后把实际端口写入 `logs/kolorbot-web.state.json`，status/stop/restart 可找到随机端口实例。参数见根 README。
 
-```powershell
-$env:DEEPSEEK_API_KEY = 'sk-...'
-npm run web
-```
+### 关键环境变量
 
-打开 <http://127.0.0.1:3399>。
+| 变量 | 默认 / 行为 |
+| --- | --- |
+| `KOLOR_HOME` | `~/.kolorbot`。 |
+| `KOLOR_WEB_HOST` / `KOLOR_WEB_PORT` | `127.0.0.1` / `3399`。 |
+| `KOLOR_CONVERSATION_DB` | `<home>/agent/conversation-long.db`（不是 conversation.db）。 |
+| `KOLOR_USER_SKILLS_DIR` | `<agentRoot>/skills`（默认 `~/.kolorbot/agent/skills`）。 |
+| `KOLOR_BUILTIN_SKILLS_DIR` | 仓库 `inner/skills`；发布版 `runtime/inner/skills`。 |
+| `KOLOR_FRAME_ROOT` | 只覆盖工具工作区；默认 `<home>/agent/workspace`，不会移动 agentRoot、数据库、技能或人设。 |
+| `KOLOR_API_URL` / `KOLOR_API_MODEL` / `KOLOR_API_KEY` / `DEEPSEEK_API_KEY` | 默认空。`KOLOR_API_KEY` 优先；URL+模型+key 三项全齐才有 env 回退。 |
+| `BROWSERUSE_VIEW_PORT` / `BROWSERUSE_HEADLESS` | `9223` / `true`。 |
 
-需要局域网访问时传 `--host`：
+`KOLOR_SKILLS_DIR`、`KOLOR_KOLORBOT_SKILLS_DIR` 不再是 Web 配置字段（`KOLOR_SKILLS_DIR` 只是 `kolorbot-skills` 库默认根）。`KOLOR_WEB_PORT` 接受 0–65535（0=随机），无效值打印 warning 后回退。
 
-```powershell
-npm run web -- --host 0.0.0.0
-npm run web -- --host 0.0.0.0 --port 8080   # 换端口
-```
+## 当前运行形态
 
-也可以设置 `KOLOR_WEB_HOST=0.0.0.0`，命令行参数优先。`0.0.0.0` 监听所有网卡；Web UI 没有鉴权，只建议在可信局域网使用，并注意系统防火墙。
+- **只有一条对话**（id 固定 `main`）。主聊天 `handleChat` 每次调用 `long-context.ts` 的 `buildLongContext`：`AI.md` 人设 + 轮次摘要（一条 role:user 的 `<system-memory>`）+ 最近 10 轮全文。超过 70 条摘要且无 epoch 边界时裁到最新 20 条。旧逐消息话题判定、话题记忆/日记/心跳/项目工具没有接入主流程。
+- **每轮摘要**：独立的 `summaryPool` 调用当前模型，将本轮生成 1–3 句中文摘要写入 `round_summaries`；失败不重试。`compressed_at` 只标历史页，不删全文。
+- **技能注入**：每轮普通主上下文把 `skillsRegistry.list()` 生成的 `<system-skills>` 放在首个 user 消息最前面，随后是 `<system-memory>`；不持久化，recall/摘要请求不注入。
+- **epoch**：`wake`（服务启动一次，仅有历史时）和 `good_morning`（服务器本地每天 09:00）用只有 `search-do`/`read-round` 的 `recallPool` 开新的可见 epoch（`conversation_meta.visibleFromRound`）。之前的消息/摘要不进普通上下文，但仍可搜/读。`task` 不切 epoch。
+- **通知**：对话内的结构化 notice 存成 user role JSON（`task`、`task_done`、`next_do`、`wake`、`good_morning`...）；通知页的 `send_notification` Markdown 是另一张 `notifications` 表。
+- **新定时**：`schedule-store.ts` / `schedule-tools.ts` / `trigger-scheduler.ts` / `code-task-runner.ts`；`scheduled_tasks` 在同一个 SQLite 文件。四种 `once|chain|frequency|code`，到期只发 `task` notice 到主对话，忙时跳过。主池工具 `schedule_create/list/get/update/complete/delete`。
+- **旧遗留**：`topic-classifier.ts`、`diary-*`、`heartbeat.ts`、`task-scheduler.ts`、`topic-projects.ts`、`buildTopicMessage`、旧 pools 仍在但不启用；`/api/topics*`、`/api/diary*`、`/api/calendar`、`/api/days*`、`/api/heartbeat`、`/api/projects*`、`/api/scheduled*` 等前置统一 `404 "not available in long-conversation mode"`。旧表、旧 helper 与单测残留不代表功能生效。
 
-默认配置就是：
+## 文件导览
 
-```ts
-{
-  apiUrl: 'https://api.deepseek.com',
-  apiModelName: 'deepseek-chat',
-  apiKey: process.env.DEEPSEEK_API_KEY ?? '',
-}
-```
+| 文件 | 作用 |
+| --- | --- |
+| `src/server.ts` | 组合根：HTTP/SSE、路由、`handleChat`、`driveTurn`、摘要调度、wake/good_morning、通知；**2778 行，含大量不可达旧 handler**。 |
+| `src/long-context.ts` | 分轮、上下文组拼、摘要提示、压缩、可见 epoch、`roundByNumber`。 |
+| `src/search-tool.ts` | `search-do`、`read-round`。 |
+| `src/conversation-session.ts` / `src/agent-pool.ts` / `src/runs.ts` | `main` 兼容门面 / Agent 池 / RunBroker。 |
+| `src/schedule-*.ts`、`trigger-scheduler.ts`、`code-task-runner.ts` | 新定时。 |
+| `src/providers.ts`、`model-catalog.ts` | 提供商存储/发现/active，19 个厂商预置、唯一 LLM 类，OpenAI + Anthropic。 |
+| `src/do-skills.ts` | 加载技能目录的 `do.mjs`，生成 `<skill_id>_do` 与设置页。 |
+| `src/config.ts`、`main.ts`、`commands.ts`、`port.ts` | 配置、CLI、端口。 |
+| `src/heartbeat.ts`、`task-scheduler.ts`、`topic-projects.ts`、`diary-tools.ts`、`diary-idle.ts`、`topic-classifier.ts` | 遗留/停用模块。 |
+| `public/index.html`、`app.js`、`styles.css` | 当前 UI。`app.js` 仍有很多旧话题/项目/旧日程死函数，无 DOM/无调用。 |
 
-## 环境变量
+## 当前 UI
 
-| 变量 | 默认值 | 说明 |
+侧栏：品牌 → agent 卡片（点击/Enter/Space 打开对话）→ 历史 → 定时 → 通知 → 技能 → 模型。无独立「对话」按钮、无项目页、无 Agent 设定页、无日历历史；`#/agent` 会被改成 `#/chat`，未知 hash 回落 chat。
+
+| 页面 | hash | 说明 |
 | --- | --- | --- |
-| `DEEPSEEK_API_KEY` / `KOLOR_API_KEY` | 空 | 模型 key；为空时仍能打开 UI，但发送会报错 |
-| `KOLOR_API_URL` | `https://api.deepseek.com` | OpenAI 兼容 endpoint |
-| `KOLOR_API_MODEL` | `deepseek-chat` | 模型名 |
-| `KOLOR_WEB_HOST` | `127.0.0.1` | 监听地址 |
-| `KOLOR_WEB_PORT` | `3399` | 端口（`0` 表示随机） |
-| `KOLOR_HOME` | `~/.kolorbot` | 数据目录 |
-| `KOLOR_SESSIONS_DB` | `<home>/sessions.db` | SQLite 文件 |
-| `KOLOR_FRAME_ROOT` | `<home>/workspace` | 内置文件/bash 工具的工作区根 |
-| `KOLOR_SKILLS_DIR` | `~/.agents/skills` | 技能目录（Claude 标准） |
+| 对话 | `#/chat` | 显示 `/api/conversation.messages` 的当前可见 epoch 全部消息（不按今天过滤）；流式 Markdown、折叠工具卡、停止/重连/单槽排队、自动跟随滚动；标题固定「对话」。 |
+| 历史 | `#/tasks` | 调 `/api/tasks`：**轮次摘要列表**（最新在前，第 N 轮、user/time、dayKey、「压缩概括」徽标），不是日历；不能从 UI 点开全文。 |
+| 定时 | `#/schedule` | 新 trigger 列表/状态/次数/冷却；刷新、暂停/继续、删除。**无创建/编辑表单**，只让 AI 调 `schedule_*`。 |
+| 通知 | `#/notifications` | Markdown 通知列表；刷新/单删/清空。当前 source=chat。 |
+| 技能 | `#/skills` | 一个 Agent Skill 组（用户 + 内置）；Do 徽标、SKILL.md 详情、设置齿轮。 |
+| 模型 | `#/models` | 协议（厂商集成/OpenAI v1/代码接入）、厂商、URL、key、代码文本框；提供商列表、刷新/删除、模型 chips；仅 LLM。 |
 
-命令行 `--host` / `--port` 优先于环境变量。
+- 输入 `/` 补全当前只有 `/clear`、`/self-md-update`、`/self-md-tell`。`/clear` 是前端拦截 `POST /api/clear`，不送给模型；其他客户端直接发 `/clear` 当普通消息。`/update-daily-memory` 已不在补全，server 也不再解析。
+- 插件 API `window.KolorBot`：`getConversation/getMessages/getModels/selectModel/getPersona/getAvatar/getState/subscribe/on/sendMessage/navigate/openPage/closePage/addStyle/addScript/setGlobal`，`version:'1.0'`。详见根 README。
+- 移动端 ≤900px：左侧抽屉、汉堡/遮罩/Esc 关闭、16px 输入框。
+- **静态资源必须加入 `server.ts` 的 `STATIC_FILES`/`CONTENT_TYPES` 白名单**；`public/icons/computer.svg` 存在但未在白名单。`/skill-code/:id/*` 是动态技能文件分支。
 
-## 页面功能
+## 主要 HTTP API（完整见根 README）
 
-浅色极简界面，只保留对话需要的元素；操作结果用会自动消失的 toast 提示。
+- 对话/运行：`GET /api/config`、`GET /api/conversation`、`POST /api/chat`（`{text}` 或 `{notice:{type:'notice',name,about}}`，`autoNext?`）、`POST /api/chat/cancel`、`POST /api/clear`、`POST /api/message`。
+- 历史/摘要：`GET /api/tasks`（轮次摘要，不是定时任务）。
+- 定时：`GET /api/schedules[?include_completed=1]`、`GET|DELETE /api/schedules/:id`、`POST /api/schedules/:id/{pause,resume}`。
+- 通知：`GET|DELETE /api/notifications`、`DELETE /api/notifications/:id`。
+- 模型：`GET|POST /api/providers`、`DELETE /api/providers/:id`、`POST /api/providers/:id/models`、`PUT /api/model`。
+- 人设：`GET /api/agent`、`GET /api/agent/avatar`；旧记忆：`GET|PUT /api/memory`。
+- 技能：`GET /api/skills`、`GET /api/skills/:id`、`GET /api/skills/:id/settings`、`POST /api/skills/:id/settings/:action`、`GET /api/skill-assets/:id/*`、`GET /api/skill-code`、`GET /skill-code/:id/*`。
+- `main` 兼容：`GET|POST /api/sessions`、`GET|PATCH|DELETE /api/sessions/:id`、`GET /api/sessions/:id/{export,run,stream}`、`POST /api/sessions/import`、`POST /api/sessions/:id/reset`、`PUT /api/sessions/:id/context`、`PUT /api/sessions/:id/topic`（no-op）。
+- **已 404 的旧路由**：`/api/topics*`、`/api/diary/*`、`/api/calendar`、`/api/days/*`、`/api/heartbeat`、`/api/projects*`、`/api/scheduled*`；源码里的旧 handler 不可达。
 
-- **会话**：新建、切换、搜索、删除；每轮结束后上下文写入 SQLite。
-- **主题与重置**：顶栏「主题」编辑长文本项目背景；「重置」只清空上下文，名称和主题保留。设置/修改主题、重置之后的第一条用户消息会自动带上 `<system-topic>…</system-topic>`，之后恢复普通消息。
-- **定时任务**：会话设置里添加任务（名字 + 时间），到点自动向该会话发送 `It's ... Do: 任务名` 并跑一轮。支持每天 / 每周（多选）/ 每月 / 每小时。模型也可以通过 `schedule_reminder` 工具创建提醒；工具描述要求任务名保持 1-4 个词、最多 40 字符，只需要 AI 自己能识别。
-- **技能**：侧栏「SKILL」查看 `~/.agents/skills` 里的 Claude 标准技能。对话开始、重置、或列表变化时，下一条用户消息前会带 `<system-skills>` 列表；AI 用内置的 `skills(id)` 读取详情。
-- **聊天**：流式文本、工具调用卡片（参数 / 结果 / 状态，可折叠）、停止按钮。
-- **移动端**：顶部左右两个三条杠分别打开对话列表和会话操作（主题 / 定时 / 重置 / 删除）抽屉，点会话或操作后自动收起。
-- **MCP**：内置工具（文件/bash/技能）由 agent-loop 直接注册；额外服务器写在 `~/.agents/skills/<id>/kolor.json`（或 `~/.agents/skills/kolor.json` 全局配置），面板只读展示，不提供增删改。
-
-```json
-{
-  "mcpServers": {
-    "github": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"] },
-    "browser": { "type": "http", "url": "https://example.com/mcp" }
-  }
-}
-```
-
-`stdio` 默认 cwd 是技能目录，相对 `command` / `cwd` 按技能目录解析；也接受 `"mcp"` 作为 `mcpServers` 的别名。改完文件后下一轮对话自动重连；同名 server 按技能 id 先到先得。
-
-KolorFrame 的工具始终存在（文件/bash/技能）；技能里的 MCP 服务器是叠加的。删除会话只会移除该会话，不影响内置工具。
-
-定时任务由服务进程内的 15 秒 ticker 驱动：只在服务运行时触发，不补跑停机期间错过的任务；同一任务同一分钟只触发一次；会话有正在跑的轮次时跳过该次触发。
-
-## 数据与安全
-
-```
-~/.kolorbot/
-├── sessions.db      # 会话（SQLite）
-└── workspace/       # 内置文件/bash 工具的工作区
-
-~/.agents/skills/    # 技能（<id>/SKILL.md + 可选 <id>/kolor.json MCP）
-```
-
-- 服务只监听 `127.0.0.1`，没有鉴权；不要绑定到公网。
-- `KolorFrame` 的 `bash` 不沙箱，文件工具只在 `frameRoot` 内。- API key 只存在于服务进程内存里，不会写入 sessions.db，也不会回传给前端（`/api/config` 只返回 `hasApiKey`）。
-
-## HTTP API
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| GET | `/api/config` | 运行配置 + MCP 列表 |
-| GET/POST | `/api/sessions` | 列表 / 新建 |
-| GET/PATCH/DELETE | `/api/sessions/:id` | 读取 / 改名 / 删除 |
-| PUT | `/api/sessions/:id/context` | 整体替换上下文 |
-| PUT | `/api/sessions/:id/topic` | 设置/清除主题（下一条消息注入） |
-| GET/POST | `/api/sessions/:id/tasks` | 定时任务列表 / 新建 |
-| DELETE | `/api/sessions/:id/tasks/:taskId` | 删除定时任务 |
-| POST | `/api/sessions/:id/reset` | 重置：清空上下文，保留名称与主题 |
-| GET | `/api/sessions/:id/export` | 导出 JSON（含主题） |
-| POST | `/api/sessions/import` | 从 JSON 新建会话 |
-| GET | `/api/skills` | 已安装技能列表 + 签名 |
-| GET | `/api/skills/:id` | 技能详情（SKILL.md + 文件列表） |
-| GET | `/api/mcp` | skill 声明的 MCP 列表（只读） |
-| POST | `/api/chat` | 发送消息，SSE 事件流 |
-| POST | `/api/chat/cancel` | 停止当前轮次 |
-
-`/api/chat` 的事件就是 agent-loop 的 `KolorEvent`（`text/delta`、`tool/call`、`tool/result`、`turn/end`…），外加 `ready`（工具列表）、`topic/applied`（本轮注入了主题）和 `session/saved`。
-
-## 开发
+## 测试 / 开发注意事项
 
 ```bash
 pnpm --filter kolorbot-web build
-pnpm --filter kolorbot-web test   # 24 个测试，含内置工具、定时任务、CLI 参数与技能注入端到端
+pnpm --filter kolorbot-web test     # 当前 95 个测试（19 文件）
 ```
+
+- 本包 95 个测试包括：config 4、long-context 11、search-tool 5、schedule-tools 5、schedule.e2e 2、trigger-scheduler 8、providers 16、conversation.e2e 22 等；全部离线 mock，无浏览器自动化。
+- 旧模块单测（heartbeat/task-scheduler/topic-projects/topic-classifier/diary-tools）仍绿，但主 server 不启动旧心跳/旧定时调度，旧 API 404；不要用它们证明旧架构在运行。
+- `conversation.e2e` 的 `tempApp` 现在使用真实的分离布局（agentRoot=`<home>/agent`、frameRoot=`<agentRoot>/workspace`、AI.md 在 agentRoot），覆盖 `/self-md-*` 写真实 AI.md、技能注入、头像相对 agentRoot、无工具摘要；启动 wake / 09:00 定时器仍缺真实时间 e2e。
+- 改 `public/app.js` 后至少手测：发送/流式、切页、刷新重连、取消、滚动、Markdown、导航、`/clear`、模型切换、技能设置、历史/定时/通知页。
+- 已修复的 review 项与仍存限制（旧模块/旧 UI 死代码保留、docs 旧截图等）见根 [HANDOFF.md](../../HANDOFF.md) 第 6 节。

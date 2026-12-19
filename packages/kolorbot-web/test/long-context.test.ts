@@ -41,7 +41,7 @@ test('keeps the persona and last ten rounds with compressed summaries on top', (
   }
 });
 
-test('on a new day starts from yesterday rounds and yesterday compressed summaries', () => {
+test('does not switch context by calendar day: it keeps only the last ten rounds regardless of date', () => {
   const dir = mkdtempSync(join(tmpdir(), 'kolorbot-long-day-'));
   const path = join(dir, 'conversation.db');
   const store = new ConversationStore({ path });
@@ -267,6 +267,41 @@ test('keeps the user category when a summary survives /clear', () => {
     assert.equal(store.roundSummary(2)?.userCategory, 'time');
     assert.equal(store.listRoundSummaries().length, 2);
     assert.equal(visibleStartRound(store), undefined);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
+test('clips an oversized persona in the active long-context path', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kolorbot-long-persona-cap-'));
+  const store = new ConversationStore({ path: join(dir, 'conversation.db') });
+  try {
+    const huge = 'x'.repeat(1024 * 1024 + 10);
+    const context = buildLongContext(store, huge);
+    assert.equal(context.length, 1);
+    const text = String(context[0]?.content);
+    assert.match(text, /AI\.md truncated at 1 MiB/);
+    assert.equal(text.includes(huge), false);
+    assert.ok(Buffer.byteLength(text, 'utf8') < 1024 * 1024 + 1024);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
+test('places the skill envelope first in the same user message as memory', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kolorbot-long-skills-'));
+  const store = new ConversationStore({ path: join(dir, 'conversation.db') });
+  try {
+    const skillBlock = '<system-skills>\npdf - PDF tools\n</system-skills>';
+    const context = buildLongContext(store, 'AI persona', new Date(), skillBlock);
+    assert.equal(context.length, 1);
+    const text = String(context[0]?.content);
+    assert.match(text, /^<system-skills>/);
+    assert.match(text, /AI persona/);
+    assert.ok(text.includes(skillBlock));
+    assert.ok(text.indexOf('</system-skills>') < text.indexOf('<system-memory>'));
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });

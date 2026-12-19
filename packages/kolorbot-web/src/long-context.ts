@@ -4,6 +4,7 @@ import type {
   RoundSummary,
   StoredMessage,
 } from 'kolorbot-conversation';
+import { clipSelf } from 'kolorbot-memory';
 
 export const MAX_FULL_ROUNDS = 10;
 export const MAX_SUMMARY_COUNT = 70;
@@ -89,22 +90,38 @@ export function buildPersonaContext(persona: string): AgentMessage[] {
   return buildMemoryContext(persona, []);
 }
 
-/** Build one `<system-memory>` message from the persona and summary lines. */
+/**
+ * Build one `<system-memory>` message from the persona and summary lines.
+ *
+ * When `skillBlock` is supplied it is placed first in the same user message as
+ * a separate `<system-skills>` envelope. Keeping both in one message avoids
+ * introducing adjacent user messages on providers that expect alternation.
+ */
 function buildMemoryContext(
   persona: string,
   lines: readonly string[],
+  skillBlock = '',
 ): AgentMessage[] {
-  const self = persona.trim();
+  const self = clipSelf(persona.trim());
   const summaryText = lines.join('\n');
-  if (self === '' && summaryText === '') return [];
-  const sections = ['<system-memory>'];
-  if (self !== '') sections.push('## AI self (AI.md)', '', self);
-  if (summaryText !== '') {
-    if (sections.length > 1) sections.push('');
-    sections.push('## Compressed summaries', '', summaryText);
+  const skills = skillBlock.trim();
+  if (self === '' && summaryText === '' && skills === '') return [];
+  const memorySections: string[] = [];
+  if (self !== '' || summaryText !== '') {
+    memorySections.push('<system-memory>');
+    if (self !== '') memorySections.push('## AI self (AI.md)', '', self);
+    if (summaryText !== '') {
+      if (self !== '') memorySections.push('');
+      memorySections.push('## Compressed summaries', '', summaryText);
+    }
+    memorySections.push('</system-memory>');
   }
-  sections.push('</system-memory>');
-  return [{ role: 'user', content: sections.join('\n') }];
+  const sections: string[] = [];
+  if (skills !== '') {
+    sections.push(skills);
+  }
+  if (memorySections.length > 0) sections.push(memorySections.join('\n'));
+  return [{ role: 'user', content: sections.join('\n\n') }];
 }
 
 /**
@@ -164,6 +181,7 @@ export function buildLongContext(
   store: ConversationStore,
   persona: string,
   _now: Date = new Date(),
+  skillBlock = '',
 ): AgentMessage[] {
   const start = visibleStartRound(store);
   if (start !== undefined) {
@@ -183,7 +201,7 @@ export function buildLongContext(
       if (summary !== undefined) lines.push(...summaryLines([summary]));
     }
 
-    const prompt = buildMemoryContext(persona, lines);
+    const prompt = buildMemoryContext(persona, lines, skillBlock);
     for (const round of fullRounds) {
       for (const stored of round.messages) {
         const message = stored.message;
@@ -202,7 +220,7 @@ export function buildLongContext(
   const summaries = store.listRoundSummaries();
   const fullRounds = rounds.slice(-MAX_FULL_ROUNDS);
 
-  const prompt = buildMemoryContext(persona, summaryLines(summaries));
+  const prompt = buildMemoryContext(persona, summaryLines(summaries), skillBlock);
   for (const round of fullRounds) {
     for (const stored of round.messages) {
       const message = stored.message;

@@ -4,6 +4,7 @@ export {
   buildTopicDiaryMessage,
   buildSelfTellMessage,
   buildSelfUpdateMessage,
+  clipSelf,
   diaryDateKey,
   diarySignature,
   diaryTimeKey,

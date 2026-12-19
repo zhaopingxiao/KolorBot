@@ -1,7 +1,7 @@
-﻿{
+{
   "name": "kolorbot-skills",
   "version": "0.4.0",
-  "description": "KolorBot skills: discover Claude-standard skills under ~/.agents/skills and format the system-skills block.",
+  "description": "KolorBot skill discovery: Claude-standard SKILL.md roots, browser code entries and stable signatures.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/src/index.js",

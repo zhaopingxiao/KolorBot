@@ -288,7 +288,6 @@ async function makeApp(t: TestContext): Promise<AppHandle> {
   const app = await createKolorWebServer({
     home,
     frameRoot: join(home, 'workspace'),
-    skillsDir: join(home, 'skills'),
     builtinSkillsDir: join(home, 'builtin-skills'),
     port: 0,
     apiUrl: 'http://127.0.0.1:1/v1',
@@ -439,7 +438,6 @@ test('refuses to chat when no provider or environment key is configured', async 
   const home = mkdtempSync(join(tmpdir(), 'kolorbot-web-nomodel-'));
   const app = await createKolorWebServer({
     home,
-    skillsDir: join(home, 'skills'),
     builtinSkillsDir: join(home, 'builtin-skills'),
     port: 0,
     apiUrl: 'http://127.0.0.1:1/v1',
@@ -466,7 +464,6 @@ test('a key alone is no longer a default model', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'kolorbot-web-keyonly-'));
   const app = await createKolorWebServer({
     home,
-    skillsDir: join(home, 'skills'),
     builtinSkillsDir: join(home, 'builtin-skills'),
     port: 0,
     apiKey: 'sk-only-a-key',

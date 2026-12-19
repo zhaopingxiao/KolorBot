@@ -1,9 +1,9 @@
-﻿{
+{
   "name": "kolorbot",
   "version": "0.4.0",
   "private": true,
   "type": "module",
-  "description": "KolorBot - a Node.js agent runtime with a web chat UI, sessions and MCP tools.",
+  "description": "KolorBot - a local Node.js agent runtime and web chat UI with one long conversation, round summaries and scheduled triggers.",
   "packageManager": "pnpm@10.33.0",
   "engines": {
     "node": ">=22.5"

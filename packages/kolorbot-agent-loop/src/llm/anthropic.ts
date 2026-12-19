@@ -237,7 +237,7 @@ function toAnthropicRequest(request: ModelRequest): Record<string, unknown> {
       continue;
     }
     if (message.role === 'user') {
-      append('user', [{ type: 'text', text: contentText(message.content) }]);
+      append('user', anthropicUserBlocks(message.content));
       continue;
     }
     if (message.role === 'assistant') {
@@ -285,10 +285,43 @@ function toAnthropicRequest(request: ModelRequest): Record<string, unknown> {
   };
 }
 
-function contentText(content: ProviderUserContent): string {
-  return typeof content === 'string'
-    ? content
-    : content.map((part) => ('text' in part ? part.text : '')).join('');
+/**
+ * Convert canonical OpenAI-shaped user content (text / image_url parts) into
+ * Anthropic user content blocks. Local images are sent as base64 image blocks;
+ * remote http(s) images use Anthropic's URL image source.
+ */
+function anthropicUserBlocks(content: ProviderUserContent): Array<Record<string, unknown>> {
+  if (typeof content === 'string') return [{ type: 'text', text: content }];
+  const blocks: Array<Record<string, unknown>> = [];
+  for (const part of content) {
+    if (part.type === 'text') {
+      if (part.text !== '') blocks.push({ type: 'text', text: part.text });
+      continue;
+    }
+    const url = part.image_url.url;
+    const dataUrl = /^data:([^;,]+);base64,(.+)$/s.exec(url);
+    if (dataUrl !== null) {
+      const mediaType = (dataUrl[1] as string).toLowerCase();
+      if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(mediaType)) {
+        throw new KolorApiError(`Anthropic image input does not support media type ${mediaType}`);
+      }
+      blocks.push({
+        type: 'image',
+        source: {
+          type: 'base64',
+          media_type: mediaType,
+          data: (dataUrl[2] as string).replace(/\s+/g, ''),
+        },
+      });
+      continue;
+    }
+    if (/^https?:\/\//i.test(url)) {
+      blocks.push({ type: 'image', source: { type: 'url', url } });
+      continue;
+    }
+    throw new KolorApiError('Anthropic image input requires a base64 data URL or an http(s) URL');
+  }
+  return blocks;
 }
 
 function assembleTools(tools: Map<number, ToolAccumulator>): ToolCall[] {

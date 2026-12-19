@@ -9,6 +9,11 @@ import type { BackgroundBashManager } from './background.js';
 export interface FrameContext {
   /** Directory no file operation may escape. */
   root: string;
+  /**
+   * Exact file paths outside `root` that read_file/write_file may access.
+   * Used by the Web app for its persona file (`<agentRoot>/AI.md`).
+   */
+  allowedFiles?: string[];
   /** Skills directory (`~/.agents/skills` by default). */
   skillsRoot?: string;
   /** Extra skills areas (user / built-in) searched by the `skills` tool. */
@@ -58,7 +63,7 @@ export const FRAME_TOOLS: FrameToolDefinition[] = [
   {
     name: 'read_file',
     description:
-      'Read a UTF-8 text file inside the KolorFrame workspace. Returns line-numbered-free text, optionally a line range.',
+      'Read a UTF-8 text file inside the KolorFrame workspace (or an explicitly allowed persona file path). Returns line-numbered-free text, optionally a line range.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -72,7 +77,7 @@ export const FRAME_TOOLS: FrameToolDefinition[] = [
   {
     name: 'write_file',
     description:
-      'Create or overwrite a UTF-8 text file inside the workspace, creating parent directories. Set append to true to append instead.',
+      'Create or overwrite a UTF-8 text file inside the workspace (or an explicitly allowed persona file path), creating parent directories. Set append to true to append instead.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -98,13 +103,13 @@ export const FRAME_TOOLS: FrameToolDefinition[] = [
     name: 'bash',
     timeoutMs: 10 * 60_000,
     description:
-      'Run a shell command with the workspace as working directory. Returns exit code, stdout and stderr. Commands are not sandboxed: use only in trusted environments.',
+      'Run a shell command with the workspace as working directory. Returns exit code, stdout and stderr. Commands are not sandboxed: use only in trusted environments. timeout_ms defaults to 600000 (10 minutes).',
     inputSchema: {
       type: 'object',
       properties: {
         command: { type: 'string', description: 'Shell command to execute' },
         cwd: { type: 'string', description: 'Working directory relative to the root. Default "."' },
-        timeout_ms: { type: 'number', description: 'Timeout in milliseconds. Default 60000' },
+        timeout_ms: { type: 'number', description: 'Timeout in milliseconds. Default 600000 (10 minutes, maximum)' },
         wait: {
           type: 'boolean',
           description:
@@ -219,11 +224,28 @@ export function resolveFramePath(root: string, input: string): string {
   return target;
 }
 
+/**
+ * Resolve a file path for read_file/write_file. In addition to `root`, exact
+ * paths listed in `allowedFiles` are writable/readable. Everything else must
+ * stay inside the workspace.
+ */
+export function resolveFrameFilePath(
+  context: Pick<FrameContext, 'root' | 'allowedFiles'>,
+  input: string,
+): string {
+  const base = resolve(context.root);
+  const target = resolve(base, input);
+  for (const file of context.allowedFiles ?? []) {
+    if (resolve(file) === target) return target;
+  }
+  return resolveFramePath(context.root, input);
+}
+
 async function readFileTool(args: Record<string, unknown>, context: FrameContext): Promise<FrameToolResult> {
   const path = requireString(args, 'path');
   const offset = Math.max(1, Math.trunc(optionalNumber(args, 'offset') ?? 1));
   const limit = Math.min(20_000, Math.max(1, Math.trunc(optionalNumber(args, 'limit') ?? 2000)));
-  const absolute = resolveFramePath(context.root, path);
+  const absolute = resolveFrameFilePath(context, path);
 
   const info = await stat(absolute).catch(() => undefined);
   if (info === undefined) return { content: `Error: file not found: ${path}`, isError: true };
@@ -264,7 +286,7 @@ async function writeFileTool(
     throw new FrameError(`content is ${bytes} bytes, larger than the ${MAX_WRITE_BYTES} byte write limit`);
   }
 
-  const absolute = resolveFramePath(context.root, path);
+  const absolute = resolveFrameFilePath(context, path);
   await mkdir(dirname(absolute), { recursive: true });
   if (args.append === true) await appendFile(absolute, content, 'utf8');
   else await writeFile(absolute, content, 'utf8');

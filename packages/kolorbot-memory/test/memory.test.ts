@@ -47,6 +47,9 @@ test('clips AI.md at 1 MiB with a marker', () => {
 test('self commands include the AI.md rules inline', () => {
   assert.match(buildSelfUpdateMessage(), /AI\.md/);
   assert.match(buildSelfTellMessage('喜欢猫'), /喜欢猫/);
+  const target = join(tmpdir(), 'kolorbot-agent', 'AI.md');
+  assert.ok(buildSelfUpdateMessage(target).includes(target));
+  assert.ok(buildSelfTellMessage('喜欢猫', target).includes(target));
   assert.equal(selfTellInfo('/self-md-tell 喜欢猫'), '喜欢猫');
   assert.equal(selfTellInfo('/self-md-tell'), '');
 });

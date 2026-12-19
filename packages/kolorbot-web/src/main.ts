@@ -1,6 +1,6 @@
 import { CliError } from './cli.js';
 import { commandUsage, parseCommandLine, type CommandOptions } from './commands.js';
-import { resolveWebConfig } from './config.js';
+import { parsePort, resolveWebConfig } from './config.js';
 import { chooseServerPort, FALLBACK_PORT } from './port.js';
 import { createKolorWebServer, type KolorWebServer } from './server.js';
 
@@ -24,8 +24,12 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
 
   try {
     let port = options.port;
-    const envPort = process.env.KOLOR_WEB_PORT?.trim() ?? '';
-    if (port === undefined && envPort === '') {
+    const rawEnvPort = process.env.KOLOR_WEB_PORT?.trim() ?? '';
+    const envPort = rawEnvPort === '' ? undefined : parsePort(rawEnvPort);
+    if (rawEnvPort !== '' && envPort === undefined) {
+      console.warn(`ignoring invalid KOLOR_WEB_PORT "${rawEnvPort}" (expected an integer from 0 to 65535)`);
+    }
+    if (port === undefined && envPort === undefined) {
       const config = resolveWebConfig({
         ...(options.host === undefined ? {} : { host: options.host }),
       });

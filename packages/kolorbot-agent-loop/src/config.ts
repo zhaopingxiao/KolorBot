@@ -65,15 +65,15 @@ export interface KolorConfig {
   apiVendor?: string;
   /** Replaces the built-in system prompt when set (empty string disables it). */
   systemPrompt?: string;
-  /** Hard ceiling on model calls inside one turn. Default 40. */
+  /** Hard ceiling on model calls inside one turn. Default 80. */
   maxSteps?: number;
   /** Upper bound on concurrently running parallel-safe tool calls. Default 10. */
   maxParallelToolCalls?: number;
   temperature?: number;
   maxTokens?: number;
-  /** Deadline for one model request. Default 120000. */
+  /** Deadline for one model request. Default 300000. */
   requestTimeoutMs?: number;
-  /** Default deadline for one tool call. Default 60000. */
+  /** Default deadline for one tool call. Default 120000. */
   toolTimeoutMs?: number;
   /** Tool results longer than this are truncated before they enter the session. Default 100000. */
   maxToolResultChars?: number;

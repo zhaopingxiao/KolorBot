@@ -87,16 +87,17 @@ async function tempApp(
   t: TestContext,
   apiUrl: string,
   overrides: Record<string, unknown> = {},
-): Promise<{ app: KolorWebServer; home: string; frameRoot: string }> {
+): Promise<{ app: KolorWebServer; home: string; agentRoot: string; frameRoot: string }> {
   const home = mkdtempSync(join(tmpdir(), 'kolorbot-web-topic-'));
-  const frameRoot = join(home, 'workspace');
-  mkdirSync(join(frameRoot, 'daily'), { recursive: true });
-  mkdirSync(join(frameRoot, 'memory', 'segment'), { recursive: true });
-  writeFileSync(join(frameRoot, 'AI.md'), '# 测试 AI\n\n温柔、直接。\n', 'utf8');
+  const agentRoot = join(home, 'agent');
+  const frameRoot = join(agentRoot, 'workspace');
+  mkdirSync(frameRoot, { recursive: true });
+  mkdirSync(join(agentRoot, 'daily'), { recursive: true });
+  mkdirSync(join(agentRoot, 'memory', 'segment'), { recursive: true });
+  writeFileSync(join(agentRoot, 'AI.md'), '# 测试 AI\n\n温柔、直接。\n', 'utf8');
   const app = await createKolorWebServer({
     home,
     frameRoot,
-    skillsDir: join(home, 'skills'),
     builtinSkillsDir: join(home, 'builtin-skills'),
     startupNotice: false,
     port: 0,
@@ -110,7 +111,7 @@ async function tempApp(
     await app.close();
     rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
-  return { app, home, frameRoot };
+  return { app, home, agentRoot, frameRoot };
 }
 
 async function postChat(app: KolorWebServer, text: string): Promise<unknown[]> {
@@ -188,9 +189,13 @@ test('serves the UI, config and the single-conversation endpoint', async (t) => 
   const config = (await (await fetch(`${app.url}/api/config`)).json()) as {
     version: string;
     conversationDbPath: string;
+    agentRoot: string;
+    frameRoot: string;
   };
   assert.equal(config.version, '0.4.0');
   assert.ok(config.conversationDbPath.endsWith('conversation-long.db'));
+  assert.ok(config.agentRoot.endsWith(join('agent')));
+  assert.equal(config.frameRoot, join(config.agentRoot, 'workspace'));
 
   const view = await conversation(app);
   assert.deepEqual(view.messages, []);
@@ -199,8 +204,8 @@ test('serves the UI, config and the single-conversation endpoint', async (t) => 
 test('serves skill code plugins and their supporting files', async (t) => {
   const model = await startModel();
   t.after(() => model.close());
-  const { app, frameRoot } = await tempApp(t, model.url);
-  const skillDir = join(frameRoot, 'skills', 'history-demo');
+  const { app } = await tempApp(t, model.url);
+  const skillDir = join(app.config.userSkillsDir, 'history-demo');
   mkdirSync(join(skillDir, 'code'), { recursive: true });
   writeFileSync(
     join(skillDir, 'SKILL.md'),
@@ -307,6 +312,137 @@ test('runs a normal chat turn and persists tool calls in the conversation', asyn
   assert.equal(assistant?.message.content, '文件写好了');
 });
 
+test('injects installed skills into the main context and keeps the summarizer tool-less', async (t) => {
+  const calls: CapturedModelCall[] = [];
+  const model = await startModel(undefined, calls);
+  t.after(() => model.close());
+  const { app } = await tempApp(t, model.url);
+  const skillDir = join(app.config.userSkillsDir, 'demo-skill');
+  mkdirSync(skillDir, { recursive: true });
+  writeFileSync(
+    join(skillDir, 'SKILL.md'),
+    '---\nname: Demo Skill\ndescription: demo description\n---\n\n# Demo\n',
+    'utf8',
+  );
+
+  await postChat(app, '试一下技能列表');
+  const mainCall = calls.find((call) => call.tools.length > 0);
+  assert.ok(mainCall, 'a main-chat request was captured');
+  const firstUser = mainCall.messages.find((message) => message.role === 'user');
+  const context = String(firstUser?.content ?? '');
+  assert.match(context, /<system-memory>/);
+  assert.match(context, /<system-skills>\ndemo-skill - demo description\n<\/system-skills>/);
+
+  const stored = app.store.store
+    .listMessages()
+    .map((entry) => String(entry.message.content))
+    .join('\n');
+  assert.doesNotMatch(stored, /<system-memory>|<system-skills>/, 'injected envelopes are not persisted');
+
+  const summaryCalls = calls.filter((call) =>
+    call.messages.some(
+      (message) =>
+        message.role === 'system' &&
+        String(message.content).includes('You summarize one completed conversation round'),
+    ),
+  );
+  assert.ok(
+    summaryCalls.length >= 1,
+    `a summarizer request was captured: ${JSON.stringify(
+      calls.map((call) => ({
+        system: call.messages
+          .filter((message) => message.role === 'system')
+          .map((message) => String(message.content).slice(0, 90)),
+        tools: call.tools.length,
+        roles: call.messages.map((message) => message.role),
+      })),
+    )}`,
+  );
+  assert.ok(summaryCalls.every((call) => call.tools.length === 0), 'the summarizer has no tools');
+});
+
+test('/self-md-update targets the real AI.md and write_file can update that exact persona file', async (t) => {
+  let personaPath = '';
+  const requests: Array<{ messages: ChatMessage[]; tools: CapturedTool[] }> = [];
+  const server = createServer(async (request, response) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk as Buffer));
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+      messages?: ChatMessage[];
+      tools?: CapturedTool[];
+    };
+    const messages = body.messages ?? [];
+    requests.push({ messages, tools: body.tools ?? [] });
+    const system = String(messages.find((message) => message.role === 'system')?.content ?? '');
+    response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+    const send = (value: unknown): void => {
+      response.write(`data: ${JSON.stringify(value)}\n\n`);
+    };
+    if (system.includes('You summarize one completed conversation round')) {
+      send(textDelta('摘要：用户要求更新人设，已成功写入。'));
+      for (const frame of finish('stop')) send(frame);
+    } else if (!messages.some((message) => message.role === 'tool')) {
+      send({
+        choices: [
+          {
+            index: 0,
+            delta: {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_persona',
+                  type: 'function',
+                  function: {
+                    name: 'write_file',
+                    arguments: JSON.stringify({
+                      path: personaPath,
+                      content: '# 新人设\n## head-image\n> \n\n现在更直接。\n',
+                    }),
+                  },
+                },
+              ],
+            },
+            finish_reason: null,
+          },
+        ],
+      });
+      for (const frame of finish('tool_calls')) send(frame);
+    } else {
+      send(textDelta('人设已更新。'));
+      for (const frame of finish('stop')) send(frame);
+    }
+    response.write('data: [DONE]\n\n');
+    response.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const port = (server.address() as AddressInfo).port;
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  const { app } = await tempApp(t, `http://127.0.0.1:${port}/v1`);
+  personaPath = join(app.config.agentRoot, 'AI.md');
+  assert.equal(app.config.frameRoot, join(app.config.agentRoot, 'workspace'));
+  await postChat(app, '/self-md-update');
+
+  const promptRequest = requests.find((request) =>
+    request.messages.some(
+      (message) =>
+        message.role === 'user' && String(message.content).includes('Update your self-description'),
+    ),
+  );
+  const promptText = promptRequest?.messages
+    .filter((message) => message.role === 'user')
+    .map((message) => String(message.content))
+    .join('\n');
+  assert.ok(promptText?.includes(personaPath), 'the /self-md-update prompt names the real AI.md path');
+  assert.match(readFileSync(personaPath, 'utf8'), /新人设/);
+  assert.match(readFileSync(personaPath, 'utf8'), /现在更直接/);
+  const agent = (await (await fetch(`${app.url}/api/agent`)).json()) as { name: string };
+  assert.equal(agent.name, '新人设');
+});
+
 test('summarizes every round and compresses after eleven rounds', async (t) => {
   const model = await startModel();
   t.after(() => model.close());
@@ -324,20 +460,20 @@ test('summarizes every round and compresses after eleven rounds', async (t) => {
 test('exposes AI.md and today diary through /api/memory', async (t) => {
   const model = await startModel();
   t.after(() => model.close());
-  const { app, frameRoot } = await tempApp(t, model.url);
+  const { app, agentRoot } = await tempApp(t, model.url);
   const today = diaryDateKey(new Date());
   writeFileSync(
-    join(frameRoot, 'daily', `${today}.md`),
+    join(agentRoot, 'daily', `${today}.md`),
     `# ${today}\n\n## 工作区 Remotion 环境\n\n### 09:00\n\n日记内容。\n`,
     'utf8',
   );
   writeFileSync(
-    join(frameRoot, 'AI.md'),
+    join(agentRoot, 'AI.md'),
     '# 小K\n## head-image\n> avatar.png\n\n温柔、直接。\n',
     'utf8',
   );
   writeFileSync(
-    join(frameRoot, 'avatar.png'),
+    join(agentRoot, 'avatar.png'),
     Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2lS8AAAAASUVORK5CYII=',
       'base64',

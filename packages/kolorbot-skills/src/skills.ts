@@ -40,8 +40,8 @@ export interface SkillRoot {
 }
 
 export const SKILL_SOURCE_LABELS: Record<SkillSource, string> = {
-  kolorbot: 'Kolorbot Skill',
-  builtin: 'Kolorbot Skill',
+  kolorbot: 'Agent Skill',
+  builtin: 'Agent Skill',
   user: 'Agent Skill',
   agents: '通用 Agent Skills',
 };

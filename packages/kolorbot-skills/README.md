@@ -1,21 +1,19 @@
-﻿# kolorbot-skills
+# kolorbot-skills
 
-KolorBot 的技能发现模块：读取 `~/.agents/skills` 下符合 **Claude 标准** 的技能，生成 `<system-skills>` 列表，并提供按 id 读取详情的能力。
+KolorBot 的技能发现模块：读取符合 **Claude `SKILL.md` 标准** 的技能目录，支持多根目录合并、详情、文件列表、浏览器插件入口和稳定签名。没有 `kolor.json`、MCP 配置解析或旧的三组技能目录；旧 `dist/src/mcp.*` 是过期构建残留，当前 `src/` 没有对应实现。
 
-## 安装标准
+## 技能目录格式
 
-每个技能一个目录，目录名就是 id，里面必须有 `SKILL.md`：
+每个技能一个目录，目录名是 id，里面至少有 `SKILL.md`（文件名大小写不敏感）：
 
-```
-~/.agents/skills/
+```text
+<skills-root>/
 └── pdf/
     ├── SKILL.md
-    ├── kolor.json          # 可选：声明 MCP 服务器
-    ├── scripts/extract.py
-    └── references/guide.md
+    ├── do.mjs            # 可选：kolorbot-web 的服务器端 Do 技能入口
+    ├── code/index.js     # 可选：kolorbot-web 的浏览器 code 插件入口
+    └── scripts/、references/ ...
 ```
-
-`SKILL.md` 使用 YAML frontmatter：
 
 ```md
 ---
@@ -25,75 +23,58 @@ description: 提取、合并、拆分 PDF，填写表单，扫描件 OCR。
 
 # PDF 处理
 
-1. 用 pdftotext 提取文字……
+正文……
 ```
 
-- `name`：显示名，缺省用目录名。
-- `description`：注入列表时的一行介绍；缺省取正文第一段。
-- 其他字段（`allowed-tools`、`license` 等）会被忽略。
-- 支持 `description: >` / `description: |` 和多行纯文本。
-
-## 在技能里声明 MCP
-
-技能目录下的 `kolor.json` 可以带 `mcpServers`（也接受 `mcp` 作为别名）：
-
-```json
-{
-  "mcpServers": {
-    "github": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-github"],
-      "env": { "GITHUB_TOKEN": "..." }
-    },
-    "browser": {
-      "type": "http",
-      "url": "https://example.com/mcp",
-      "headers": { "Authorization": "Bearer ..." }
-    }
-  }
-}
-```
-
-- `stdio` 必须有 `command`，`args` 是字符串数组；`http` / `sse` 必须有 `url`。
-- 默认 cwd 是技能目录；相对 `command` / `cwd` 按技能目录解析。
-- `env` / `headers` 的值支持 `${VAR}` 占位符，从宿主环境展开；用于 API key 等秘密，Web API 不会回传这些字段。
-- `kolor.json` 可以放在单个技能目录，也可以放在 `~/.agents/skills/kolor.json` 作为全局配置；全局优先。
-- 非法条目会被跳过，不会影响其他技能。
-- `SkillsRegistry.mcpServers()` 先读全局配置，再按技能 id 合并，同名 server 先到先得。
+- frontmatter 是手写 YAML 子集：首行必须是 `---`，支持顶层标量、引号简单转义、`|` / `>` 块与缩进续行；不解析嵌套映射/数组。其他字段忽略。
+- `name`：frontmatter 的 name（trim 后）否则目录 id。
+- `description`：frontmatter 的 description（空白折叠）否则正文首段；都空时为 `(no description)`。
+- `get/read` 返回完整 `SKILL.md`（含 frontmatter）与相对文件列表：忽略 dot 文件、目录最多两层、最多 100 条。
 
 ## API
 
 ```ts
 import { SkillsRegistry, formatSkillsBlock } from 'kolorbot-skills';
 
-const registry = new SkillsRegistry(); // ~/.agents/skills
-registry.list();        // [{ id, name, description, path }]
-registry.get('pdf');    // 详情：SKILL.md 内容 + 文件列表
-registry.mcpServers();  // [{ name, transport, skillId, command|url, ... }]
-registry.signature();   // v1:<sha1>，id + description 的指纹
+// 单根库用法：$KOLOR_SKILLS_DIR -> ~/.agents/skills
+const single = new SkillsRegistry();
 
-formatSkillsBlock(registry.list());
-// <system-skills>
-// pdf - 提取、合并、拆分 PDF……
-// </system-skills>
+// 多根合并：数组顺序即优先级，同 id 先出现者胜出；结果再按 id 排序
+const registry = new SkillsRegistry({
+  roots: [
+    { source: 'user', path: 'C:/Users/me/.kolorbot/agent/skills' },
+    { source: 'builtin', path: 'D:/code/kolorbot/inner/skills' },
+  ],
+  env,
+});
+
+registry.roots;            // [{source,path}, ...]
+registry.root;             // 第一个根 path（兼容旧单根调用）
+registry.list();           // SkillSummary[]: {id,name,description,path,source}
+registry.listSource('user'); // 只看某个 source 的根，不跨根合并
+registry.get('pdf');       // SkillDetails | undefined: + content, files
+registry.read('pdf');      // 同上，未知 id 抛 SkillError
+registry.codeSkills();     // 含 code/index.js 的条目: + codeDir, entry（已按合并规则去重）
+registry.signature();      // "v2:<sha1>"
+formatSkillsBlock(registry.list()); // <system-skills>id - description...</system-skills>
 ```
 
-路径优先级：`$KOLOR_SKILLS_DIR` → `~/.agents/skills`。`KOLOR_HOME` 只影响会话数据库等 KolorBot 数据，不再影响技能目录。
+- `SkillSource` 类型仍是 `'agents' | 'user' | 'builtin' | 'kolorbot'`；`SKILL_SOURCE_LABELS` 给 user/builtin/kolorbot 都标 `Agent Skill`，agents 标 `通用 Agent Skills`（内置已统一到 Agent Skill 展示）。`listSource(source)` 只查 roots 中该 source 的第一个根。当前 Web 只用 `user` 与 `builtin`。
+- 构造参数：`{roots?: SkillRoot[], root?: string, home?: string, env?: NodeJS.ProcessEnv}`。不传 `roots` 时：显式 `root` 优先；否则有 `home` 用 `<home>/skills`；否则 `resolveSkillsRoot(env)`（`KOLOR_SKILLS_DIR` → `~/.agents/skills`），该单根的 `source` 固定 `agents`。**`KOLOR_HOME` 不作用于库的默认技能路径，Web 才按 `config.userSkillsDir` 传根。**
+- **签名 `v2:<sha1>`**：对合并排序后的 `id\0description\0source\1` 求 SHA-1；包含 `source`，不包含 name、正文或文件列表。它仅是变化指纹，当前 Web `/api/skills` 回传，但主聊天不再靠它注入技能列表。
+- `formatSkillsBlock` 也被当前 Web 长对话主路径使用：每轮把合并后的技能列表放在首个 user 上下文消息最前面（`<system-skills>` 后接 `<system-memory>`），不写入数据库；回忆/摘要 Agent 不注入。
 
-## 注入规则（由 kolorbot-web 实现）
+## 当前 Web 实际如何加载
 
-- 对话开始（`messageCount === 0`）、重置后、或 `signature()` 与上次发送不同时，把 `<system-skills>` 放在用户消息最前面。
-- 发送后把签名记到会话的 `skills_signature`；重置会清空签名，因此下一条消息会重新注入。
-- 列表为空时不注入空标签。
-- 注入后消息形如：
+- 只构建两个根：**user** = `<agentRoot>/skills`（`KOLOR_USER_SKILLS_DIR` 可覆盖，默认 `~/.kolorbot/agent/skills`）；**builtin** = 仓库 `inner/skills`（`KOLOR_BUILTIN_SKILLS_DIR` 可覆盖；发布版是 `runtime/inner/skills`）。同 id 用户技能覆盖内置。
+- 不再加载 `~/.agents/skills`、`<home>/skills`（旧的“Kolorbot Skill”区）或 `kolor.json` MCP；旧 `config.skillsDir`、`config.kolorbotSkillsDir` 字段与 `KOLOR_KOLORBOT_SKILLS_DIR` 读取已删除，server 只注册 user + builtin 两个根。
+- `/api/skills` 只返回一个显示 category：`{id:'agent',label:'Agent Skill',sources:['user','builtin']}`，列出两个 roots 及合并后的 count。
+- 内置 [`inner/skills/browseruse`](../../inner/skills/browseruse) 是实际存在的技能：有 `SKILL.md` 和 `do.mjs`，Web 启动时会被加载为 `browseruse_do` 并显示设置齿轮。`do.mjs` 协议与 skill code 插件由 `kolorbot-web` 实现，不在本包。
 
+## 测试
+
+```bash
+pnpm --filter kolorbot-skills test
 ```
-<system-skills>
-pdf - 提取、合并、拆分 PDF……
-review - 按仓库规范审阅 diff……
-</system-skills>
 
-（原有的 <system-topic> 和用户原话）
-```
-
-模型通过内置的 `skills(id)` 工具读取某个技能的完整 `SKILL.md` 和文件列表。
+当前 9 个测试：frontmatter 标量/块、按 id 排序、描述回退、多根合并与优先级、v2 签名（正文变化不改、source 等变化会改）、详情/文件列表、未知 id/缺失根、`formatSkillsBlock`、环境根解析。Node >=20.10。

@@ -1,4 +1,4 @@
-﻿# KolorBot 启停脚本：停掉正在跑的实例，然后后台拉起新的。
+# KolorBot 启停脚本：停掉正在跑的实例，然后后台拉起新的。
 #
 #   .\restart.cmd                      # 重启（默认 host 100.87.104.6:3399 -> 3420 -> 随机）
 #   .\restart.cmd stop                 # 只停
@@ -68,8 +68,27 @@ function Select-StartPort {
   return (Get-RandomFreePort)
 }
 
+function Read-RestartState {
+  if (-not (Test-Path -LiteralPath $stateFile)) { return $null }
+  try {
+    return (Get-Content -LiteralPath $stateFile -Raw -Encoding UTF8 | ConvertFrom-Json)
+  } catch {
+    return $null
+  }
+}
+
 function Get-ActivePort {
   if ($PortExplicit) { return $Port }
+  # A start can fall back to a random free port; remember it so status/stop/restart
+  # still find that instance when no -Port was passed.
+  $state = Read-RestartState
+  if ($null -ne $state -and $state.host -eq $BindHost -and $null -ne $state.port) {
+    $savedPort = [int]$state.port
+    if ($savedPort -gt 0) {
+      $savedListeners = @(Get-NetTCPConnection -LocalPort $savedPort -State Listen -ErrorAction SilentlyContinue)
+      if ($savedListeners.Count -gt 0) { return $savedPort }
+    }
+  }
   foreach ($candidate in @(3399, 3420)) {
     $listeners = @(Get-NetTCPConnection -LocalPort $candidate -State Listen -ErrorAction SilentlyContinue)
     if ($listeners.Count -gt 0) { return $candidate }
@@ -85,6 +104,7 @@ if (-not (Test-Path (Join-Path $root 'package.json'))) {
 $logDir = Join-Path $root 'logs'
 $logFile = Join-Path $logDir 'kolorbot-web.log'
 $pidFile = Join-Path $logDir 'kolorbot-web.pid'
+$stateFile = Join-Path $logDir 'kolorbot-web.state.json'
 $url = "http://${BindHost}:${Port}"
 
 # ---------------------------------------------------------------- 进程查找
@@ -159,6 +179,7 @@ function Stop-Kolor {
     throw "端口 $Port 仍被 PID $($left -join ', ') 占用，停止失败"
   }
   if (Test-Path $pidFile) { Remove-Item $pidFile -Force -ErrorAction SilentlyContinue }
+  if (Test-Path -LiteralPath $stateFile) { Remove-Item -LiteralPath $stateFile -Force -ErrorAction SilentlyContinue }
   Write-Host "· 端口 $Port 已释放"
 }
 
@@ -232,6 +253,16 @@ function Start-Kolor {
         Write-Host "  版本  $($config.version)"
         Write-Host "  模型  $model"
         Write-Host "  日志  $logFile"
+        $observed = @(Get-KolorListeners)
+        $serverPid = if ($observed.Count -gt 0) { [int]$observed[0] } else { $launcher.Id }
+        [ordered]@{
+          host = $BindHost
+          port = $Port
+          url = $url
+          pid = $serverPid
+          launcherPid = $launcher.Id
+          startedAt = (Get-Date).ToString('o')
+        } | ConvertTo-Json | Set-Content -LiteralPath $stateFile -Encoding UTF8
         return
       }
     } catch {

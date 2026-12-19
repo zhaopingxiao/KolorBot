@@ -1,7 +1,7 @@
-﻿{
+{
   "name": "kolorbot-web",
   "version": "0.4.0",
-  "description": "KolorBot Web: a local chat UI for KolorBot agents, with session storage and MCP management.",
+  "description": "KolorBot Web: local long-conversation chat UI, round summaries, scheduled triggers, skills, notifications and model providers.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/src/index.js",

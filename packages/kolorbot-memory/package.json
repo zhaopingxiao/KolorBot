@@ -1,7 +1,7 @@
-﻿{
+{
   "name": "kolorbot-memory",
   "version": "0.4.0",
-  "description": "KolorBot memory: AI.md persona, daily diary files and the shared <system-memory> block.",
+  "description": "KolorBot memory helpers: AI.md persona parsing, legacy topic/daily memory files and injection helpers.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/src/index.js",

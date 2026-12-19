@@ -1,7 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolveSkillsRoot } from 'kolorbot-skills';
 import { resolveKolorHome } from 'kolorbot-conversation';
 
 /** Fully resolved web configuration. */
@@ -12,12 +11,8 @@ export interface WebConfig {
   home: string;
   /** Agent data root (`<home>/agent`): AI.md, topic, skills, conversation.db. */
   agentRoot: string;
-  /** Agent working directory for file/bash tools (`<agentRoot>/workspace`). */
+  /** Agent working directory for file/bash tools (`<agentRoot>/workspace` by default). */
   frameRoot: string;
-  /** Compatibility skills area (`~/.agents/skills`). */
-  skillsDir: string;
-  /** Kolorbot skills area (`<home>/skills`), plus built-in skills in the UI. */
-  kolorbotSkillsDir: string;
   /** Custom skills area inside the agent root (`<agentRoot>/skills`). */
   userSkillsDir: string;
   /** Built-in skills shipped with the source (`<repo>/inner/skills`). */
@@ -37,8 +32,6 @@ export interface WebConfigOverrides {
   agentRoot?: string;
   frameRoot?: string;
   workspaceRoot?: string;
-  skillsDir?: string;
-  kolorbotSkillsDir?: string;
   userSkillsDir?: string;
   builtinSkillsDir?: string;
   apiUrl?: string;
@@ -61,24 +54,19 @@ export function resolveWebConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): WebConfig {
   const home = overrides.home ?? resolveKolorHome(env);
-  const explicitFrameRoot = overrides.frameRoot ?? nonEmpty(env.KOLOR_FRAME_ROOT);
-  const agentRoot =
-    overrides.agentRoot ??
-    (explicitFrameRoot === undefined ? join(home, 'agent') : explicitFrameRoot);
+  const envFrameRoot = nonEmpty(env.KOLOR_FRAME_ROOT);
+  const agentRoot = overrides.agentRoot ?? join(home, 'agent');
   const frameRoot =
     overrides.workspaceRoot ??
-    (explicitFrameRoot === undefined ? join(agentRoot, 'workspace') : explicitFrameRoot);
+    overrides.frameRoot ??
+    envFrameRoot ??
+    join(agentRoot, 'workspace');
   return {
     host: overrides.host ?? nonEmpty(env.KOLOR_WEB_HOST) ?? '127.0.0.1',
     port: overrides.port ?? parsePort(env.KOLOR_WEB_PORT) ?? DEFAULT_PORT,
     home,
     agentRoot,
     frameRoot,
-    skillsDir: overrides.skillsDir ?? resolveSkillsRoot(env),
-    kolorbotSkillsDir:
-      overrides.kolorbotSkillsDir ??
-      nonEmpty(env.KOLOR_KOLORBOT_SKILLS_DIR) ??
-      join(home, 'skills'),
     userSkillsDir:
       overrides.userSkillsDir ??
       nonEmpty(env.KOLOR_USER_SKILLS_DIR) ??
@@ -120,8 +108,11 @@ function nonEmpty(value: string | undefined): string | undefined {
   return trimmed === undefined || trimmed === '' ? undefined : trimmed;
 }
 
-function parsePort(value: string | undefined): number | undefined {
-  const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) return undefined;
+/** Parse an explicit port (0 is valid and asks the OS for a free port). */
+export function parsePort(value: string | undefined): number | undefined {
+  const raw = value?.trim();
+  if (raw === undefined || raw === '') return undefined;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) return undefined;
   return parsed;
 }

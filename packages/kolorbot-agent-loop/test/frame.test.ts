@@ -1,5 +1,5 @@
-﻿import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -46,6 +46,36 @@ test('rejects paths outside the root', async (t) => {
   const escaped = await callFrameTool('read_file', { path: '../secret.txt' }, { root });
   assert.equal(escaped.isError, true);
   assert.match(escaped.content, /escapes the KolorFrame root/);
+});
+
+test('allowedFiles lets read_file/write_file reach only the exact persona path', async (t) => {
+  const root = tempRoot(t);
+  const outside = tempRoot(t);
+  const persona = join(outside, 'AI.md');
+  const other = join(outside, 'providers.json');
+  writeFileSync(persona, '# Before\n', 'utf8');
+  const context = { root, allowedFiles: [persona] };
+
+  const read = await callFrameTool('read_file', { path: persona }, context);
+  assert.equal(read.isError, undefined);
+  assert.match(read.content, /# Before/);
+  const write = await callFrameTool(
+    'write_file',
+    { path: persona, content: '# After\n\nUpdated persona.\n' },
+    context,
+  );
+  assert.equal(write.isError, undefined);
+  assert.match(readFileSync(persona, 'utf8'), /Updated persona/);
+
+  const deniedRead = await callFrameTool('read_file', { path: other }, context);
+  assert.equal(deniedRead.isError, true);
+  assert.match(deniedRead.content, /escapes the KolorFrame root/);
+  const deniedWrite = await callFrameTool('write_file', { path: other, content: '{}' }, context);
+  assert.equal(deniedWrite.isError, true);
+  const deniedList = await callFrameTool('list_files', { path: outside }, context);
+  assert.equal(deniedList.isError, true);
+  const deniedBash = await callFrameTool('bash', { command: 'echo nope', cwd: outside }, context);
+  assert.equal(deniedBash.isError, true);
 });
 
 test('read_file reports missing files and empty input', async (t) => {

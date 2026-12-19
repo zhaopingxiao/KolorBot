@@ -318,8 +318,8 @@ export function formatDiaryBlock(content: string): string {
   return `<system-daily-memory>\n${content.trim()}\n</system-daily-memory>`;
 }
 
-/** Clip the persona to the 1 MiB cap and mark the truncation. */
-function clipSelf(content: string): string {
+/** Clip a persona to the 1 MiB cap and mark the truncation. */
+export function clipSelf(content: string): string {
   if (Buffer.byteLength(content, 'utf8') <= SELF_MAX_BYTES) return content;
   const clipped = Buffer.from(content, 'utf8').subarray(0, SELF_MAX_BYTES).toString('utf8');
   return `${clipped}\n\n… [AI.md truncated at 1 MiB — trim the file]`;
@@ -830,22 +830,30 @@ export function selfTellInfo(text: string): string | undefined {
   return rest.trim();
 }
 
-/** Trigger message for `/self-md-update`. */
-export function buildSelfUpdateMessage(): string {
+/**
+ * Trigger message for `/self-md-update`.
+ *
+ * `aiMdPath` is the path the model should pass to write_file. The Web server
+ * passes the real absolute persona path because AI.md lives beside the default
+ * workspace, not inside it.
+ */
+export function buildSelfUpdateMessage(aiMdPath = 'agent/AI.md'): string {
+  const target = aiMdPath.trim() || 'agent/AI.md';
   return [
     'Update your self-description (AI.md) from this conversation.',
-    'Write agent/AI.md with this exact header: first line "# <name>", then "## head-image", then "> <image path>". Put personality/self-knowledge below; do not store user facts or chat logs. Keep it under 1 MiB.',
+    `Write the complete file to "${target}" with write_file. Use this exact header: first line "# <name>", then "## head-image", then "> <image path>". Put personality/self-knowledge below; do not store user facts or chat logs. Keep it under 1 MiB.`,
   ].join(' ');
 }
 
 /** Trigger message for `/self-md-tell <info>`. */
-export function buildSelfTellMessage(info: string): string {
+export function buildSelfTellMessage(info: string, aiMdPath = 'agent/AI.md'): string {
+  const target = aiMdPath.trim() || 'agent/AI.md';
   return [
     'Update your self-description (AI.md) using the following information:',
     '',
     info.trim(),
     '',
-    'Write agent/AI.md with this exact header: first line "# <name>", then "## head-image", then "> <image path>". Put personality/self-knowledge below; do not store user facts or chat logs. Keep it under 1 MiB.',
+    `Write the complete file to "${target}" with write_file. Use this exact header: first line "# <name>", then "## head-image", then "> <image path>". Put personality/self-knowledge below; do not store user facts or chat logs. Keep it under 1 MiB.`,
   ].join('\n');
 }
 

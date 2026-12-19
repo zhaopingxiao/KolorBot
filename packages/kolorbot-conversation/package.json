@@ -1,7 +1,7 @@
-﻿{
+{
   "name": "kolorbot-conversation",
   "version": "0.4.0",
-  "description": "KolorBot single-conversation storage: topics, topic visits (segments) and messages in SQLite.",
+  "description": "KolorBot conversation storage: messages, round summaries, archives and legacy topic/project/notification tables in SQLite.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/src/index.js",

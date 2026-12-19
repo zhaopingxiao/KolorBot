@@ -31,7 +31,6 @@ test('POST /api/message accepts an external message and POSTs each context to th
   const app = await createKolorWebServer({
     home,
     frameRoot,
-    skillsDir: join(home, 'skills'),
     builtinSkillsDir: join(home, 'builtin'),
     host: '127.0.0.1',
     port: 0,
@@ -78,7 +77,6 @@ test('POST /api/message rejects a second message while the AI is busy', async (t
   const app = await createKolorWebServer({
     home,
     frameRoot,
-    skillsDir: join(home, 'skills'),
     builtinSkillsDir: join(home, 'builtin'),
     host: '127.0.0.1',
     port: 0,

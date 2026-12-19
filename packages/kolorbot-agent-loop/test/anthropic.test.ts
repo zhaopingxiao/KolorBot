@@ -122,3 +122,59 @@ test('converts an Anthropic errors stream and endpoint paths', async () => {
     'https://api.anthropic.com/v1/messages',
   );
 });
+
+test('converts text and image_url content into Anthropic content blocks', async () => {
+  let seenBody: Record<string, unknown> | undefined;
+  const client = new AnthropicClient({
+    endpoint: 'https://api.anthropic.com/v1/messages',
+    apiKey: 'test-key',
+    timeoutMs: 5_000,
+    fetchImpl: async (_url, init) => {
+      seenBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({
+          content: [{ type: 'text', text: 'ok' }],
+          stop_reason: 'end_turn',
+          usage: { input_tokens: 1, output_tokens: 1 },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    },
+  });
+  const generator = client.stream(
+    {
+      model: 'claude-test',
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'look at these' },
+            { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } },
+            { type: 'image_url', image_url: { url: 'https://example.com/photo.jpg' } },
+          ],
+        },
+      ],
+      tools: [],
+    },
+    new AbortController().signal,
+  );
+  while (!(await generator.next()).done) {
+    // Drain the stream; this test only inspects the outgoing request.
+  }
+  const messages = seenBody?.messages as Array<{ content: Array<Record<string, unknown>> }>;
+  const blocks = messages[0]?.content ?? [];
+  assert.deepEqual(
+    blocks.map((block) => block.type),
+    ['text', 'image', 'image'],
+  );
+  assert.equal(blocks[0]?.text, 'look at these');
+  assert.deepEqual(blocks[1]?.source, {
+    type: 'base64',
+    media_type: 'image/png',
+    data: 'AAAA',
+  });
+  assert.deepEqual(blocks[2]?.source, {
+    type: 'url',
+    url: 'https://example.com/photo.jpg',
+  });
+});
