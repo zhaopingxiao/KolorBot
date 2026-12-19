@@ -19,7 +19,7 @@ const state = {
   queued: null,
   /** Optimistic user bubble shown while the topic is being classified. */
   pending: null,
-  /** Current page: chat | topics | skills | projects | notifications | models | agent. */
+  /** Current page: chat | skills | schedule | tasks | notifications | models. */
   page: 'chat',
   topicSlug: null,
   topicDate: null,
@@ -390,16 +390,17 @@ function newChat() {
 const PAGES = {
   chat: { title: '对话', subtitle: '' },
   skills: { title: '技能', subtitle: 'Agent 专属技能 / agent/skills' },
-  tasks: { title: '任务', subtitle: '轮次概括 / 压缩概括' },
+  schedule: { title: '定时', subtitle: '四种触发 / 主对话通知' },
+  tasks: { title: '历史', subtitle: '轮次概括 / 压缩概括' },
   notifications: { title: '通知', subtitle: '对话消息' },
   models: { title: '模型', subtitle: '厂商集成 / OpenAI v1 / 代码接入' },
-  agent: { title: 'Agent', subtitle: '设定 / AI.md' },
 };
 
 function pageFromHash() {
+  if (location.hash.startsWith('#/schedule')) return 'schedule';
   if (location.hash.startsWith('#/tasks')) return 'tasks';
   if (location.hash.startsWith('#/notifications')) return 'notifications';
-  const match = /^#\/(chat|skills|models|agent)$/.exec(location.hash);
+  const match = /^#\/(chat|skills|models)$/.exec(location.hash);
   return match === null ? 'chat' : match[1];
 }
 
@@ -413,6 +414,10 @@ function showPage(name, syncHash = true) {
   for (const item of document.querySelectorAll('.sidebar-nav [data-page]')) {
     item.classList.toggle('active', item.dataset.page === name);
   }
+  const agentCard = $('#agent-card');
+  agentCard?.classList.toggle('active', name === 'chat');
+  if (name === 'chat') agentCard?.setAttribute('aria-current', 'page');
+  else agentCard?.removeAttribute('aria-current');
   if (syncHash) {
     if (name === 'tasks') {
       if (location.hash !== '#/tasks') location.hash = '#/tasks';
@@ -424,6 +429,10 @@ function showPage(name, syncHash = true) {
   }
   closeDrawers();
   renderHeader();
+  if (name === 'schedule') {
+    void loadTriggerSchedules();
+    return;
+  }
   if (name === 'tasks') {
     void loadTaskSummaries();
     return;
@@ -434,10 +443,6 @@ function showPage(name, syncHash = true) {
   }
   if (name === 'skills') {
     if (changed) void loadSkills();
-    return;
-  }
-  if (name === 'agent') {
-    if (changed) void loadAgentPage();
     return;
   }
   if (!changed) return;
@@ -939,7 +944,9 @@ function parseNotice(text) {
 }
 
 function noticeCategory(notice) {
-  return notice.name === 'wake' || notice.name === 'good_morning' ? 'time' : 'user';
+  return notice.name === 'wake' || notice.name === 'good_morning' || notice.name === 'task'
+    ? 'time'
+    : 'user';
 }
 
 function noticeInputBlock(notice, category = noticeCategory(notice)) {
@@ -1741,6 +1748,145 @@ async function saveTopic(topic) {
   }
 }
 
+/* ---------------- trigger schedules ---------------- */
+
+const TRIGGER_TYPE_LABELS = {
+  once: '单次',
+  chain: '连续',
+  frequency: '频率',
+  code: '代码',
+};
+
+const TRIGGER_STATUS_LABELS = {
+  active: '等待触发',
+  waiting: '等待 AI',
+  paused: '已暂停',
+  missed: '已错过',
+  completed: '已完成',
+};
+
+function triggerIsCoolingDown(task) {
+  return (
+    task.type === 'code' &&
+    task.status === 'active' &&
+    typeof task.codeCooldownUntil === 'string' &&
+    Date.parse(task.codeCooldownUntil) > Date.now()
+  );
+}
+
+function triggerStatusLabel(task) {
+  if (triggerIsCoolingDown(task)) return '冷却中';
+  if (task.type === 'code' && task.status === 'active') return '每分钟检查';
+  return TRIGGER_STATUS_LABELS[task.status] ?? task.status;
+}
+
+function triggerStatusClass(task) {
+  if (triggerIsCoolingDown(task) || task.status === 'missed') return 'task-status-blocked';
+  if (task.status === 'active') return 'task-status-pending';
+  if (task.status === 'waiting') return 'task-status-in_progress';
+  if (task.status === 'paused') return 'task-status-cancelled';
+  return 'task-status-done';
+}
+
+function renderTriggerTask(task) {
+  const item = el('div', 'list-item task-item');
+  const grow = el('div', 'grow');
+  const meta = el('div', 'task-meta');
+  meta.appendChild(el('span', 'task-kind', TRIGGER_TYPE_LABELS[task.type] ?? task.type));
+  meta.appendChild(
+    el('span', `task-status ${triggerStatusClass(task)}`, triggerStatusLabel(task)),
+  );
+  if (task.type === 'frequency' && task.everyMinutes !== undefined) {
+    meta.appendChild(el('span', 'task-kind', `每 ${task.everyMinutes} 分钟`));
+  }
+  if (task.type === 'code' && task.method) {
+    meta.appendChild(el('span', 'task-kind', `方法 ${task.method}`));
+  }
+  if (task.nextAt) {
+    meta.appendChild(el('span', 'task-due', `下一次 ${formatProjectTime(task.nextAt)}`));
+  }
+  if (task.type === 'code' && triggerIsCoolingDown(task)) {
+    meta.appendChild(
+      el('span', 'task-due', `冷却至 ${formatProjectTime(task.codeCooldownUntil)}`),
+    );
+  }
+  grow.appendChild(meta);
+  grow.appendChild(el('div', 'task-title', task.name));
+  grow.appendChild(el('div', 'task-detail', task.instruction));
+  if (task.waitReason) grow.appendChild(el('div', 'task-detail', task.waitReason));
+  if (task.type === 'code' && task.repairPending) {
+    grow.appendChild(el('div', 'task-detail', '已请求 AI 修复代码，等待主对话空闲后送达。'));
+  }
+  const stats = [`触发 ${task.triggerCount ?? 0} 次`, `跳过 ${task.skipCount ?? 0} 次`];
+  if (task.type === 'code' && task.codeTrueStreak > 0) {
+    stats.push(`连续 true ${task.codeTrueStreak} 次`);
+  }
+  if (task.type === 'code' && task.codeFailures > 0) {
+    stats.push(`连续未触发 ${task.codeFailures} 次`);
+  }
+  if (task.type === 'code' && task.lastResult) {
+    stats.push(`上次结果 ${task.lastResult}`);
+  }
+  grow.appendChild(el('div', 'task-detail', stats.join(' · ')));
+  item.appendChild(grow);
+
+  if (task.status === 'active' || task.status === 'paused') {
+    const action = task.status === 'paused' ? 'resume' : 'pause';
+    const button = el('button', 'text-button', task.status === 'paused' ? '继续' : '暂停');
+    button.type = 'button';
+    button.addEventListener('click', async () => {
+      try {
+        await api(`/api/schedules/${encodeURIComponent(task.id)}/${action}`, { method: 'POST' });
+        await loadTriggerSchedules();
+        toast(action === 'pause' ? '定时任务已暂停' : '定时任务已继续');
+      } catch (error) {
+        toast(error.message, 'error');
+      }
+    });
+    item.appendChild(button);
+  }
+
+  const remove = el('button', 'text-button danger', '删除');
+  remove.type = 'button';
+  remove.addEventListener('click', async () => {
+    if (!window.confirm(`删除定时任务「${task.name}」？`)) return;
+    try {
+      await api(`/api/schedules/${encodeURIComponent(task.id)}`, { method: 'DELETE' });
+      await loadTriggerSchedules();
+      toast('定时任务已删除');
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+  });
+  item.appendChild(remove);
+  return item;
+}
+
+async function loadTriggerSchedules() {
+  const list = $('#schedule-list');
+  if (!list) return;
+  try {
+    const data = await api('/api/schedules');
+    const tasks = data?.tasks ?? [];
+    const count = $('#schedule-count');
+    if (count) count.textContent = `${tasks.length} 个任务`;
+    list.innerHTML = '';
+    if (tasks.length === 0) {
+      list.appendChild(
+        el(
+          'p',
+          'topic-empty',
+          '还没有定时任务。可以直接让 AI 创建一个单次、连续、频率或代码触发任务。',
+        ),
+      );
+      return;
+    }
+    for (const task of tasks) list.appendChild(renderTriggerTask(task));
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
 /* ---------------- schedule ---------------- */
 
 const SCHEDULE_NODES = {
@@ -2467,32 +2613,6 @@ async function removeProvider(provider) {
   }
 }
 
-/* ---------------- agent ---------------- */
-
-async function loadAgentPage() {
-  let memory;
-  try {
-    memory = await api('/api/memory');
-  } catch (error) {
-    toast(error.message, 'error');
-    return;
-  }
-
-  const self = memory?.self ?? {};
-  const name = String(self.name ?? '').trim() || 'KolorBot';
-  const size = formatBytes(self.sizeBytes ?? 0);
-  $('#agent-settings-name').textContent = name;
-  $('#agent-settings-size').textContent =
-    `AI.md ${size}${self.overLimit === true ? '（超过 1 MiB）' : ''}`;
-}
-
-function formatBytes(bytes) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
 /* ---------------- wiring ---------------- */
 
 function currentDrawer() {
@@ -2575,18 +2695,16 @@ function wire() {
     });
   }
   const agentCard = $('#agent-card');
-  const openAgentPage = () => {
-    if (state.page === 'agent') void loadAgentPage();
-    else showPage('agent');
-  };
-  agentCard.addEventListener('click', openAgentPage);
+  const openChatPage = () => showPage('chat');
+  agentCard.addEventListener('click', openChatPage);
   agentCard.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      openAgentPage();
+      openChatPage();
     }
   });
   $('#notice-refresh').addEventListener('click', () => void loadNotifications());
+  $('#schedule-refresh').addEventListener('click', () => void loadTriggerSchedules());
   $('#notice-clear').addEventListener('click', async () => {
     if (!window.confirm('清空所有通知？')) return;
     try {
@@ -2931,6 +3049,9 @@ addPluginStyle(pluginBaseStyle);
 
 async function init() {
   wire();
+  if (location.hash.startsWith('#/agent')) {
+    window.history.replaceState(null, '', '#/chat');
+  }
   await loadProviders();
   await loadAgent();
   await loadConversation();

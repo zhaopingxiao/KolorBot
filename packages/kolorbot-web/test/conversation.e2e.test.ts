@@ -170,7 +170,20 @@ test('serves the UI, config and the single-conversation endpoint', async (t) => 
 
   const html = await fetch(`${app.url}/`);
   assert.equal(html.status, 200);
-  assert.match(await html.text(), /KolorBot/);
+  const page = await html.text();
+  assert.match(page, /KolorBot/);
+  assert.doesNotMatch(page, /data-page="chat"/);
+  assert.doesNotMatch(page, /id="page-agent"/);
+  assert.match(page, /id="agent-card"[^>]*title="打开对话"/);
+  assert.ok(page.indexOf('id="agent-card"') < page.indexOf('data-page="tasks"'));
+  assert.deepEqual(
+    [...page.matchAll(/data-page="(tasks|schedule|notifications|skills|models)"/g)].map(
+      (match) => match[1],
+    ),
+    ['tasks', 'schedule', 'notifications', 'skills', 'models'],
+  );
+  assert.match(page, />历史</);
+  assert.match(page, />定时</);
 
   const config = (await (await fetch(`${app.url}/api/config`)).json()) as {
     version: string;

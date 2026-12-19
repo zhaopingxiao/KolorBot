@@ -118,7 +118,7 @@ npm run web -- --host 0.0.0.0
 
 ![工具调用](docs/tool-call.png)
 
-移动端顶部左侧的三条杠打开侧栏菜单（品牌 + Agent、对话、模型、项目、通知、历史、技能）。
+移动端顶部左侧的三条杠打开侧栏菜单：品牌 + Agent（打开对话）、历史、定时、通知、技能、模型。
 
 ![移动端](docs/mobile.png)
 
@@ -129,7 +129,7 @@ npm run web -- --host 0.0.0.0
 - **历史页**：侧栏「历史」进入；直接显示所有月份日历（所有话题合并），紫色日期可点开当天**全部话题**的聊天记录和当天记忆。
 - **话题分段**：每条用户消息先判定话题；切换时插入话题分割线并换新上下文。详见 [单对话、话题与记忆](#单对话话题与记忆)。
 - 模型：侧栏「模型」管理提供商（大语言模型 / 语音 / 图片 / 视频；厂商集成、OpenAI v1、代码接入），输入框上方的下拉框随时切换当前聊天模型。
-- 设定：点击侧栏 agent 卡片直接进入 Agent 页；顶部设定显示名字、AI.md 大小和 `/self-md-update` / `/self-md-tell` 提示，更新走这些命令或手动编辑 AI.md。
+- 对话入口：侧栏不再单独列出「对话」；点击 agent 卡片进入对话页。Agent 页已移除，发送 `/self-md-update` / `/self-md-tell` 可更新 AI.md，也可手动编辑。
 - 输入框输入 `/` 会弹出指令补全（`/self-md-update`、`/self-md-tell`、`/update-daily-memory`），点击自动填充。
 - 技能：侧栏「技能」只展示 Agent 专属技能（`~/.kolorbot/agent/skills`）。每个话题的第一条消息会带 `<system-skills>`，AI 用 `skills(id)` 工具读详情。
 - 技能里的 Do：带 `do.mjs` 的技能在列表里显示 **Do** 标识，AI 会得到 `<skill_id>_do` 工具；点开技能详情查看 SKILL.md。
@@ -421,7 +421,7 @@ async function generate(input, context) {
 
 ![记忆](docs/memory.png)
 
-Agent 页的设定区只显示名字和 AI.md 大小。新 segment 的记忆按主要话题注入：
+Agent 页已移除，侧栏 agent 卡片只显示名字和头像。新 segment 的记忆按主要话题注入：
 
 ```text
 <system-memory>

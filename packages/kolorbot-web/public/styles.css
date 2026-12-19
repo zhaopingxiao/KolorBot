@@ -1755,7 +1755,7 @@ button:focus-visible {
 .nav-item.active { background: #eef2ff; color: #4338ca; font-weight: 600; }
 .page { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .page.hidden { display: none; }
-#page-skills, #page-models, #page-tasks { overflow-y: auto; overscroll-behavior: contain; }
+#page-skills, #page-models, #page-tasks, #page-schedule { overflow-y: auto; overscroll-behavior: contain; }
 #page-chat { overflow: hidden; }
 .page-inner { width: 100%; max-width: 920px; margin: 0 auto; padding: 28px 30px 60px; }
 .page-lead { color: #64748b; font-size: 13px; margin: 0 0 18px; }
@@ -1875,20 +1875,12 @@ button:focus-visible {
 .task-title { color: #0f172a; font-size: 13px; font-weight: 550; line-height: 1.45; }
 .task-detail { margin-top: 4px; color: #64748b; font-size: 12px; line-height: 1.55; white-space: pre-wrap; }
 .task-item .grow { min-width: 0; }
-/* Agent card moved into the sidebar navigation */
-.sidebar-nav .agent-card { margin: 4px 0; padding: 6px 8px; border-top: 0; border-radius: 8px; }
+/* Agent card moved into the sidebar navigation; it opens the chat page. */
+.sidebar-nav .agent-card { margin: 4px 0; padding: 6px 8px; border-top: 0; border-radius: 8px; cursor: pointer; }
 .sidebar-nav .agent-card:hover { background: #f1f5f9; }
-/* Agent card and agent detail page */
-.sidebar-nav .agent-card { cursor: pointer; }
 .sidebar-nav .agent-card:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; }
-#page-agent { overflow-y: auto; overscroll-behavior: contain; }
-.agent-settings-block { padding: 16px 18px; border: 1px solid #e5e7eb; border-radius: 14px; background: #fff; }
-.agent-settings-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
-.agent-settings-title { margin: 0; color: #0f172a; font-size: 18px; }
-.agent-settings-meta { display: flex; align-items: baseline; gap: 10px; color: #64748b; font-size: 12px; }
-#agent-settings-name { color: #0f172a; font-weight: 600; }
-#agent-settings-size { font-variant-numeric: tabular-nums; }
-.agent-settings-block .form-hint { margin-bottom: 0; }
+.sidebar-nav .agent-card.active { background: #eef2ff; }
+.sidebar-nav .agent-card.active .agent-name { color: #4338ca; font-weight: 600; }
 /* Notifications page */
 #page-notifications { overflow-y: auto; overscroll-behavior: contain; }
 .notice-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
