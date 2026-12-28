@@ -1,19 +1,21 @@
-import type { ToolDefinition } from 'kolorbot-agent-loop';
+﻿import type { ToolDefinition } from 'kolocore-agent-loop';
 import type { ScheduleTask, ScheduleTaskType, ScheduleStore } from './schedule-store.js';
 
 export interface ScheduleToolOptions {
   /** Called after a mutation so the scheduler can re-arm its timer. */
   onChanged?: () => void;
   now?: () => Date;
+  /** When set, new tasks belong to this chat and only its tasks are visible. */
+  chatId?: string;
 }
 
 const TASK_TYPES: readonly ScheduleTaskType[] = ['once', 'chain', 'frequency', 'code'];
 
 /**
- * Tools that let the main conversation create and manage the four trigger types.
+ * Tools that let the owning chat create and manage the four trigger types.
  *
  * The scheduler itself never runs an agent: every trigger is delivered as a
- * `task` system notice in the main conversation, exactly like the user-facing
+ * `task` system notice in the owning chat, exactly like the user-facing
  * design requires.
  */
 export function createScheduleTools(
@@ -22,12 +24,18 @@ export function createScheduleTools(
 ): ToolDefinition[] {
   const now = options.now ?? (() => new Date());
   const changed = (): void => options.onChanged?.();
+  const owned = (id: string): ScheduleTask | undefined => {
+    const task = store.task(id);
+    if (task === undefined) return undefined;
+    if (options.chatId !== undefined && task.chatId !== options.chatId) return undefined;
+    return task;
+  };
 
   return [
     {
       name: 'schedule_create',
       description:
-        'Create a scheduled follow-up task. There are four types: once (single time), chain (AI chooses the next time after each trigger), frequency (fixed interval), and code (Node.js condition checked every minute; run `method` and trigger when it returns true). Every type only posts a system "task" notice into this main conversation when triggered; none run in the background. If this main conversation is busy at trigger time, the trigger is skipped. All times are local unless an ISO offset is supplied. Use schedule_list first if you need the current time.',
+        'Create a scheduled follow-up task. There are four types: once (single time), chain (AI chooses the next time after each trigger), frequency (fixed interval), and code (Node.js condition checked every minute; run `method` and trigger when it returns true). Every type only posts a system "task" notice into the chat that created it when triggered; none run in the background. If that chat is busy at trigger time, the trigger is skipped. All times are local unless an ISO offset is supplied. Use schedule_list first if you need the current time.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -40,7 +48,7 @@ export function createScheduleTools(
           instruction: {
             type: 'string',
             description:
-              'What the main conversation should do when this trigger fires. Do not include the user wording; this is the follow-up instruction.',
+              'What the owning chat should do when this trigger fires. Do not include the user wording; this is the follow-up instruction.',
           },
           at: {
             type: 'string',
@@ -109,6 +117,7 @@ export function createScheduleTools(
           }
 
           const task = store.create({
+            ...(options.chatId === undefined ? {} : { chatId: options.chatId }),
             type: taskType,
             name,
             instruction,
@@ -142,7 +151,10 @@ export function createScheduleTools(
       execute: (input) => {
         try {
           const args = asRecord(input);
-          const tasks = store.list({ includeCompleted: args.include_completed === true });
+          const tasks = store.list({
+            includeCompleted: args.include_completed === true,
+            ...(options.chatId === undefined ? {} : { chatId: options.chatId }),
+          });
           return {
             content: JSON.stringify(
               {
@@ -177,7 +189,7 @@ export function createScheduleTools(
         try {
           const args = asRecord(input);
           const id = requiredString(args.id, 'id');
-          const task = store.task(id);
+          const task = owned(id);
           if (task === undefined) return { content: `Unknown schedule "${id}".`, isError: true };
           return { content: JSON.stringify(taskView(task, true), null, 2) };
         } catch (error) {
@@ -223,7 +235,7 @@ export function createScheduleTools(
         try {
           const args = asRecord(input);
           const id = requiredString(args.id, 'id');
-          const task = store.task(id);
+          const task = owned(id);
           if (task === undefined) return { content: `Unknown schedule "${id}".`, isError: true };
           if (task.status === 'completed') {
             return { content: 'Completed schedules cannot be updated.', isError: true };
@@ -327,7 +339,7 @@ export function createScheduleTools(
         try {
           const args = asRecord(input);
           const id = requiredString(args.id, 'id');
-          const task = store.task(id);
+          const task = owned(id);
           if (task === undefined) return { content: `Unknown schedule "${id}".`, isError: true };
           if (task.status === 'completed') {
             return { content: `Schedule [${id}] is already completed.` };
@@ -362,6 +374,7 @@ export function createScheduleTools(
         try {
           const args = asRecord(input);
           const id = requiredString(args.id, 'id');
+          if (owned(id) === undefined) return { content: `Unknown schedule "${id}".`, isError: true };
           if (!store.delete(id)) return { content: `Unknown schedule "${id}".`, isError: true };
           changed();
           return { content: `Deleted schedule [${id}].` };
@@ -507,4 +520,3 @@ function localTimezone(): string {
     return 'local';
   }
 }
-

@@ -1,9 +1,9 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { SkillsRegistry } from 'kolorbot-skills';
+import { SkillsRegistry } from 'kolocore-skills';
 import { DoSkills } from '../src/do-skills.js';
 
 test('loads do commands and exposes <skill>_do({ command, args })', async () => {

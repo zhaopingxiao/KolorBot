@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+﻿import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -9,7 +9,7 @@ const PORT = process.env.BROWSERUSE_VIEW_PORT || '9223';
 try {
   await fetch(`http://127.0.0.1:${PORT}/`, { signal: AbortSignal.timeout(1200) });
   console.log(
-    `port ${PORT} is already serving a live view (leftover server or a running KolorBot session); ` +
+    `port ${PORT} is already serving a live view (leftover server or a running KolorCore session); ` +
       'stop it first, then rerun the smoke test.',
   );
   process.exit(1);

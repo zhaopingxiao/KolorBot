@@ -4,10 +4,8 @@
   "compilerOptions": {
     "baseUrl": ".",
     "paths": {
-      "kolorbot-agent-loop": ["./packages/kolorbot-agent-loop/src/index.ts"],
-      "kolorbot-conversation": ["./packages/kolorbot-conversation/src/index.ts"],
-      "kolorbot-skills": ["./packages/kolorbot-skills/src/index.ts"],
-      "kolorbot-memory": ["./packages/kolorbot-memory/src/index.ts"]
+      "kolocore-agent-loop": ["./packages/kolorbot-agent-loop/src/index.ts"],
+      "kolocore-skills": ["./packages/kolorbot-skills/src/index.ts"]
     }
   }
 }

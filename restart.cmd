@@ -1,5 +1,5 @@
-﻿@echo off
-REM KolorBot restart helper. See scripts\restart.ps1 for options.
+@echo off
+REM KolorCore restart helper. See scripts\restart.ps1 for options.
 REM   restart.cmd                  restart on 100.87.104.6:3399 -> 3420 -> random
 REM   restart.cmd stop|status      stop / inspect
 REM   restart.cmd restart -Port 3400

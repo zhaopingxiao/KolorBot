@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 /**
  * BrowserUse do skill: a real (headless) browser the agent can drive,
  * with a live picture served on a local URL.
@@ -16,7 +16,7 @@
  * Live view: http://127.0.0.1:<BROWSERUSE_VIEW_PORT|9223>/ streams the browser
  * screen as MJPEG, so a human can watch what the agent is doing.
  *
- * The module is loaded by the KolorBot do-skill registry. The only
+ * The module is loaded by the KolorCore do-skill registry. The only
  * dependency is playwright-core; it drives the system Edge (channel 'msedge'),
  * so no browser download is needed. WebMCP calls use Chrome DevTools Protocol
  * commands `Page.listWebMCPTools` / `Page.invokeWebMCPTool` and require

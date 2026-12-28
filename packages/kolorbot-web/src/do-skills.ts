@@ -1,8 +1,8 @@
 ﻿import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { ToolDefinition } from 'kolorbot-agent-loop';
-import type { SkillsRegistry } from 'kolorbot-skills';
+import type { ToolDefinition } from 'kolocore-agent-loop';
+import type { SkillsRegistry } from 'kolocore-skills';
 
 export interface DoCommandResult {
   content: string;

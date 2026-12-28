@@ -11,6 +11,8 @@ export type ScheduleCodeResult = 'true' | 'false' | 'error' | 'timeout';
 
 export interface ScheduleTask {
   id: string;
+  /** Chat that owns the notice delivered when this task triggers. */
+  chatId?: string;
   type: ScheduleTaskType;
   name: string;
   /** What the main conversation should do when this task triggers. */
@@ -46,6 +48,7 @@ export interface ScheduleTask {
 }
 
 export interface CreateScheduleTaskInput {
+  chatId?: string;
   type: ScheduleTaskType;
   name: string;
   instruction: string;
@@ -77,6 +80,7 @@ export interface ScheduleTaskPatch {
 
 interface ScheduleTaskRow {
   id: string;
+  chat_id: string | null;
   type: string;
   name: string;
   instruction: string;
@@ -138,6 +142,7 @@ export class ScheduleStore {
     this.#db.exec(`
       CREATE TABLE IF NOT EXISTS scheduled_tasks (
         id TEXT PRIMARY KEY,
+        chat_id TEXT,
         type TEXT NOT NULL,
         name TEXT NOT NULL,
         instruction TEXT NOT NULL,
@@ -175,6 +180,9 @@ export class ScheduleStore {
         'ALTER TABLE scheduled_tasks ADD COLUMN code_true_streak INTEGER NOT NULL DEFAULT 0',
       );
     }
+    if (!columns.some((column) => column.name === 'chat_id')) {
+      this.#db.exec('ALTER TABLE scheduled_tasks ADD COLUMN chat_id TEXT');
+    }
   }
 
   create(input: CreateScheduleTaskInput): ScheduleTask {
@@ -200,12 +208,13 @@ export class ScheduleStore {
     this.#db
       .prepare(
         `INSERT INTO scheduled_tasks
-          (id, type, name, instruction, status, next_at, every_minutes, code, method,
+          (id, chat_id, type, name, instruction, status, next_at, every_minutes, code, method,
            created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
+        input.chatId ?? null,
         type,
         name,
         instruction,
@@ -226,8 +235,12 @@ export class ScheduleStore {
     return row === undefined ? undefined : toTask(row);
   }
 
-  list(options: { includeCompleted?: boolean } = {}): ScheduleTask[] {
-    const where = options.includeCompleted === true ? '' : " WHERE status != 'completed'";
+  list(options: { includeCompleted?: boolean; chatId?: string } = {}): ScheduleTask[] {
+    const conditions: string[] = [];
+    if (options.includeCompleted !== true) conditions.push("status != 'completed'");
+    if (options.chatId !== undefined) conditions.push('chat_id = ?');
+    const where = conditions.length === 0 ? '' : ` WHERE ${conditions.join(' AND ')}`;
+    const params = options.chatId === undefined ? [] : [options.chatId];
     const rows = this.#db
       .prepare(
         `SELECT * FROM scheduled_tasks${where}
@@ -236,7 +249,7 @@ export class ScheduleStore {
            next_at ASC,
            created_at ASC`,
       )
-      .all() as unknown as ScheduleTaskRow[];
+      .all(...params) as unknown as ScheduleTaskRow[];
     return rows.map(toTask);
   }
 
@@ -360,6 +373,12 @@ export class ScheduleStore {
     return Number(result.changes) > 0;
   }
 
+  /** Remove every task belonging to a deleted chat. */
+  deleteForChat(chatId: string): number {
+    const result = this.#db.prepare('DELETE FROM scheduled_tasks WHERE chat_id = ?').run(chatId);
+    return Number(result.changes);
+  }
+
   close(): void {
     this.#db.close();
   }
@@ -476,6 +495,7 @@ function normalizeRequiredMethod(value: unknown): string {
 function toTask(row: ScheduleTaskRow): ScheduleTask {
   const task: ScheduleTask = {
     id: row.id,
+    ...(row.chat_id === null || row.chat_id === '' ? {} : { chatId: row.chat_id }),
     type: row.type as ScheduleTaskType,
     name: row.name,
     instruction: row.instruction,

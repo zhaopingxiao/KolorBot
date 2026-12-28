@@ -1,8 +1,8 @@
-import { exec } from 'node:child_process';
+﻿import { exec } from 'node:child_process';
 import { appendFile, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { SkillError, SkillsRegistry, resolveSkillsRoot } from 'kolorbot-skills';
+import { SkillError, SkillsRegistry, resolveSkillsRoot } from 'kolocore-skills';
 import type { BackgroundBashManager } from './background.js';
 
 /** Runtime context for KolorFrame tools. */

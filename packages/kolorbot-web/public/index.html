@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light" />
-    <title>KolorBot</title>
+    <title>KolorCore</title>
     <link rel="icon" href="/logo.png" type="image/png" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -13,43 +13,52 @@
       <aside class="sidebar">
         <div class="brand">
           <img class="brand-mark" src="/logo.png" alt="" width="22" height="22" />
-          <span class="brand-name">KolorBot</span>
+          <span class="brand-name">KolorCore</span>
         </div>
 
-        <nav class="sidebar-nav">
-          <div class="agent-card active" id="agent-card" role="button" tabindex="0" title="打开对话" aria-label="对话">
-            <div class="agent-avatar" aria-hidden="true">
-              <span id="agent-avatar-fallback">K</span>
-              <img id="agent-avatar-image" class="hidden" alt="" />
-            </div>
-            <div class="agent-name" id="agent-name">KolorBot</div>
+        <div class="workspace-panel">
+          <div class="workspace-row">
+            <label class="workspace-label" for="workspace-select">工作区</label>
+            <button id="workspace-add" class="text-button" type="button" title="添加目录为工作区">＋ 添加</button>
           </div>
+          <select id="workspace-select" class="workspace-select" aria-label="选择工作区"></select>
+          <div id="workspace-path" class="workspace-path" title=""></div>
+          <div class="workspace-actions">
+            <button id="workspace-rename" class="text-button" type="button">改昵称</button>
+            <button id="workspace-delete" class="text-button danger" type="button">删除工作区</button>
+          </div>
+        </div>
 
-          <button class="nav-item" data-page="tasks">
-            <img class="nav-icon" src="/icons/task.svg" alt="" width="18" height="18" />
-            <span>历史</span>
-          </button>
-
+        <nav class="sidebar-nav" aria-label="工作区功能">
           <button class="nav-item" data-page="schedule">
             <img class="nav-icon" src="/icons/schedule.svg" alt="" width="18" height="18" />
             <span>定时</span>
           </button>
-
           <button class="nav-item" data-page="notifications">
             <img class="nav-icon" src="/icons/notice.svg" alt="" width="18" height="18" />
             <span>通知</span>
           </button>
-
-          <button class="nav-item" data-page="skills">
-            <img class="nav-icon" src="/icons/skills.svg" alt="" width="18" height="18" />
-            <span>技能</span>
-          </button>
-
-          <button class="nav-item" data-page="models">
-            <img class="nav-icon" src="/icons/models.svg" alt="" width="18" height="18" />
-            <span>模型</span>
-          </button>
         </nav>
+
+        <button id="new-chat" class="new-chat" type="button">＋ 新会话</button>
+        <div id="chat-list" class="sessions" aria-label="会话"></div>
+        <div class="sidebar-spacer"></div>
+
+        <div id="settings-area" class="settings-area">
+          <div id="settings-menu" class="settings-menu hidden" role="menu" aria-label="设置">
+            <button class="settings-menu-item" data-page="skills" role="menuitem" type="button">
+              <img class="settings-menu-icon" src="/icons/skills.svg" alt="" width="17" height="17" />
+              <span>技能</span>
+            </button>
+            <button class="settings-menu-item" data-page="models" role="menuitem" type="button">
+              <img class="settings-menu-icon" src="/icons/models.svg" alt="" width="17" height="17" />
+              <span>模型</span>
+            </button>
+          </div>
+          <button id="settings-toggle" class="settings-toggle" type="button" aria-label="设置" aria-haspopup="menu" aria-expanded="false" title="设置">
+            <img src="/icons/setting.svg" alt="" width="21" height="21" />
+          </button>
+        </div>
       </aside>
 
       <main class="main">
@@ -58,7 +67,7 @@
             <span></span><span></span><span></span>
           </button>
           <div class="heading">
-            <h1 id="session-title">对话</h1>
+            <h1 id="session-title">会话</h1>
             <p id="session-meta"></p>
           </div>
         </header>
@@ -73,7 +82,7 @@
               </div>
               <div id="command-menu" class="command-menu hidden" role="listbox" aria-label="指令补全"></div>
               <div class="composer-box">
-                <textarea id="input" rows="1" placeholder="给 KolorBot 发消息…"></textarea>
+                <textarea id="input" rows="1" placeholder="给 KolorCore 发消息…"></textarea>
                 <button id="send" class="send-button" aria-label="发送">↑</button>
                 <button id="stop" class="send-button stop hidden" aria-label="停止">■</button>
               </div>
@@ -83,7 +92,7 @@
 
         <section id="page-notifications" class="page hidden">
           <div class="page-inner">
-            <p class="page-lead">普通对话发送的 Markdown 通知。</p>
+            <p class="page-lead">当前工作区的通知收件箱。会话和定时任务中的 <code>send_notification</code> 会写到这里。</p>
             <div class="notice-toolbar">
               <span id="notice-count" class="notice-count">0 条通知</span>
               <div class="notice-actions">
@@ -95,16 +104,9 @@
           </div>
         </section>
 
-        <section id="page-tasks" class="page hidden">
-          <div class="page-inner">
-            <p class="page-lead">每一轮对话结束后自动生成的概括。最近十轮是完整轮次，更早的轮次以压缩概括保留。</p>
-            <div id="task-summary-list" class="list"></div>
-          </div>
-        </section>
-
         <section id="page-schedule" class="page hidden">
           <div class="page-inner">
-            <p class="page-lead">AI 创建的定时触发。单次、连续、频率、代码四种任务都只在主对话发送 task 系统通知；主对话正在处理任务时跳过本次触发。</p>
+            <p class="page-lead">当前工作区的定时触发。任务由会话里的 AI 创建，到期后把 <code>task</code> 通知送回创建它的会话；该会话繁忙时跳过本次触发。</p>
             <div class="notice-toolbar">
               <span id="schedule-count" class="notice-count">0 个任务</span>
               <div class="notice-actions">
@@ -117,7 +119,7 @@
 
         <section id="page-skills" class="page hidden">
           <div class="page-inner">
-            <p class="page-lead">Agent 技能：用户技能在 <code>~/.kolorbot/agent/skills</code>，内置技能随程序一起提供。</p>
+            <p class="page-lead">Agent 技能：用户技能在 <code>~/.kolorcore/agent/skills</code>，内置技能随程序一起提供。</p>
             <div id="skills-list" class="list"></div>
             <pre id="skill-detail" class="skill-detail hidden"></pre>
           </div>
@@ -173,6 +175,24 @@
     </div>
 
     <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+    <dialog id="folder-dialog" class="dialog folder-dialog">
+      <div class="dialog-head">
+        <h2>选择工作区文件夹</h2>
+        <button id="folder-close" class="text-button" type="button">取消</button>
+      </div>
+      <div class="folder-toolbar">
+        <button id="folder-up" class="text-button" type="button">↑ 上一级</button>
+        <select id="folder-roots" class="folder-roots" aria-label="磁盘"></select>
+        <button id="folder-home" class="text-button" type="button">主目录</button>
+      </div>
+      <div id="folder-current" class="folder-current"></div>
+      <div id="folder-list" class="folder-list" role="listbox" aria-label="文件夹"></div>
+      <div id="folder-error" class="folder-error"></div>
+      <div class="dialog-row folder-footer">
+        <button id="folder-choose" class="primary-button" type="button">选择此文件夹</button>
+        <span class="form-hint">会话数据将保存在所选目录的 <code>.kolorcore/chats.db</code>。</span>
+      </div>
+    </dialog>
     <div id="skill-settings-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="skill-settings-title">
       <div class="modal-card skill-settings-card">
         <div class="modal-head">

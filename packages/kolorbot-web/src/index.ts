@@ -1,6 +1,20 @@
-export { createKolorWebServer } from './server.js';
+export { createKolorCoreServer } from './core-server.js';
 export { runCli } from './main.js';
-export type { KolorWebOptions, KolorWebServer } from './server.js';
+export type { KolorCoreOptions, KolorCoreServer } from './core-server.js';
+export { resolveCoreConfig } from './core-config.js';
+export type { CoreConfig, CoreConfigOverrides } from './core-config.js';
+export { resolveKolorHome } from './home.js';
+export {
+  WorkspaceRegistry,
+  WorkspaceChatStore,
+  workspaceDbPath,
+} from './workspace-store.js';
+export type {
+  ChatInfo,
+  ChatNotification,
+  StoredChatMessage,
+  WorkspaceInfo,
+} from './workspace-store.js';
 export { ScheduleStore } from './schedule-store.js';
 export type {
   CreateScheduleTaskInput,
@@ -28,8 +42,6 @@ export type {
   CodeTaskRunOptions,
   CodeTaskRunResult,
 } from './code-task-runner.js';
-export { resolveWebConfig } from './config.js';
-export type { WebConfig, WebConfigOverrides } from './config.js';
 export { AgentPool } from './agent-pool.js';
 export type { AgentPoolOptions } from './agent-pool.js';
 export {
@@ -48,31 +60,6 @@ export type {
   ProviderStoreOptions,
   ProviderView,
 } from './providers.js';
-export {
-  MemoryStore,
-  buildDiaryTaskMessage,
-  buildSelfTellMessage,
-  buildSelfUpdateMessage,
-  diaryDateKey,
-  diarySignature,
-  diaryTimeKey,
-  formatDiaryBlock,
-  formatMemoryBlock,
-  isDiaryCommand,
-  isSelfUpdateCommand,
-  memorySignature,
-  selfTellInfo,
-} from 'kolorbot-memory';
-export type {
-  AppendDiaryOptions,
-  AppendDiaryResult,
-  DiarySnapshot,
-  MemorySettings,
-  MemoryStoreOptions,
-  SelfSnapshot,
-} from 'kolorbot-memory';
-export { IdleDiary } from './diary-idle.js';
-export type { IdleDiaryOptions } from './diary-idle.js';
 export { CliError, cliUsage, parseCliArgs } from './cli.js';
 export { commandUsage, parseCommandLine } from './commands.js';
 export type { CliOptions } from './cli.js';

@@ -1,9 +1,9 @@
-/**
+﻿/**
  * kolorbot-agent-loop public API.
  *
  * @example
  * ```ts
- * import { KolorAgent, defineTool } from 'kolorbot-agent-loop';
+ * import { KolorAgent, defineTool } from 'kolocore-agent-loop';
  *
  * const agent = await KolorAgent.create({
  *   apiUrl: 'https://api.deepseek.com',

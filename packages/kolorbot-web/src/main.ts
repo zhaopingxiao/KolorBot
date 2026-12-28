@@ -1,8 +1,8 @@
 import { CliError } from './cli.js';
 import { commandUsage, parseCommandLine, type CommandOptions } from './commands.js';
-import { parsePort, resolveWebConfig } from './config.js';
+import { parsePort, resolveCoreConfig } from './core-config.js';
 import { chooseServerPort, FALLBACK_PORT } from './port.js';
-import { createKolorWebServer, type KolorWebServer } from './server.js';
+import { createKolorCoreServer, type KolorCoreServer } from './core-server.js';
 
 /** Run the CLI once. Exported so the SEA entry can call it without top-level await. */
 export async function runCli(argv: readonly string[] = process.argv.slice(2)): Promise<void> {
@@ -30,7 +30,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
       console.warn(`ignoring invalid KOLOR_WEB_PORT "${rawEnvPort}" (expected an integer from 0 to 65535)`);
     }
     if (port === undefined && envPort === undefined) {
-      const config = resolveWebConfig({
+      const config = resolveCoreConfig({
         ...(options.host === undefined ? {} : { host: options.host }),
       });
       const candidates =
@@ -43,7 +43,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
       }
     }
 
-    const app = await createKolorWebServer({
+    const app = await createKolorCoreServer({
       ...(options.host === undefined ? {} : { host: options.host }),
       ...(port === undefined ? {} : { port }),
     });
@@ -52,15 +52,15 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
       await app.close();
     });
   } catch (error) {
-    console.error('failed to start KolorBot:', describe(error));
+    console.error('failed to start KolorCore:', describe(error));
     process.exitCode = 1;
   }
 }
 
-function logWeb(app: KolorWebServer): void {
+function logWeb(app: KolorCoreServer): void {
   const host = app.config.host;
   const displayHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
-  console.log(`KolorBot web  http://${formatHost(displayHost)}:${app.port}`);
+  console.log(`KolorCore web  http://${formatHost(displayHost)}:${app.port}`);
   console.log(`listen        ${formatHost(host)}:${app.port}`);
   const active = app.providers.activeView({
     apiUrl: app.config.apiUrl,
@@ -72,8 +72,8 @@ function logWeb(app: KolorWebServer): void {
       active.source === 'none' ? '未配置（请在 Web 的「模型」页添加提供商）' : active.label
     }`,
   );
-  console.log(`agent         ${app.config.agentRoot}`);
-  console.log(`workspace     ${app.config.frameRoot}`);
+  console.log(`home          ${app.config.home}`);
+  console.log(`workspaces    ${app.config.workspaceRegistryPath}`);
 }
 
 function installShutdown(close: () => Promise<void>): void {

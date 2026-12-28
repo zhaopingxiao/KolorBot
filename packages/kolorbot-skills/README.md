@@ -1,6 +1,8 @@
-# kolorbot-skills
+# kolocore-skills
 
-KolorBot 的技能发现模块：读取符合 **Claude `SKILL.md` 标准** 的技能目录，支持多根目录合并、详情、文件列表、浏览器插件入口和稳定签名。没有 `kolor.json`、MCP 配置解析或旧的三组技能目录；旧 `dist/src/mcp.*` 是过期构建残留，当前 `src/` 没有对应实现。
+> 包目录仍是 `packages/kolorbot-skills`；npm 包名为 `kolocore-skills`。活跃库模块；新核心仍在使用。
+
+KolorCore 的技能发现模块：读取符合 **Claude `SKILL.md` 标准** 的技能目录，支持多根目录合并、详情、文件列表、浏览器插件入口和稳定签名。没有 `kolor.json`、MCP 配置解析或旧的三组技能目录；旧 `dist/src/mcp.*` 是过期构建残留，当前 `src/` 没有对应实现。
 
 ## 技能目录格式
 
@@ -34,7 +36,7 @@ description: 提取、合并、拆分 PDF，填写表单，扫描件 OCR。
 ## API
 
 ```ts
-import { SkillsRegistry, formatSkillsBlock } from 'kolorbot-skills';
+import { SkillsRegistry, formatSkillsBlock } from 'kolocore-skills';
 
 // 单根库用法：$KOLOR_SKILLS_DIR -> ~/.agents/skills
 const single = new SkillsRegistry();
@@ -42,7 +44,7 @@ const single = new SkillsRegistry();
 // 多根合并：数组顺序即优先级，同 id 先出现者胜出；结果再按 id 排序
 const registry = new SkillsRegistry({
   roots: [
-    { source: 'user', path: 'C:/Users/me/.kolorbot/agent/skills' },
+    { source: 'user', path: 'C:/Users/me/.kolorcore/agent/skills' },
     { source: 'builtin', path: 'D:/code/kolorbot/inner/skills' },
   ],
   env,
@@ -66,7 +68,7 @@ formatSkillsBlock(registry.list()); // <system-skills>id - description...</syste
 
 ## 当前 Web 实际如何加载
 
-- 只构建两个根：**user** = `<agentRoot>/skills`（`KOLOR_USER_SKILLS_DIR` 可覆盖，默认 `~/.kolorbot/agent/skills`）；**builtin** = 仓库 `inner/skills`（`KOLOR_BUILTIN_SKILLS_DIR` 可覆盖；发布版是 `runtime/inner/skills`）。同 id 用户技能覆盖内置。
+- 只构建两个根：**user** = `<stateDir>/skills`（`KOLOR_USER_SKILLS_DIR` 可覆盖，默认 `~/.kolorcore/agent/skills`）；**builtin** = 仓库 `inner/skills`（`KOLOR_BUILTIN_SKILLS_DIR` 可覆盖；发布版是 `runtime/inner/skills`）。同 id 用户技能覆盖内置。
 - 不再加载 `~/.agents/skills`、`<home>/skills`（旧的“Kolorbot Skill”区）或 `kolor.json` MCP；旧 `config.skillsDir`、`config.kolorbotSkillsDir` 字段与 `KOLOR_KOLORBOT_SKILLS_DIR` 读取已删除，server 只注册 user + builtin 两个根。
 - `/api/skills` 只返回一个显示 category：`{id:'agent',label:'Agent Skill',sources:['user','builtin']}`，列出两个 roots 及合并后的 count。
 - 内置 [`inner/skills/browseruse`](../../inner/skills/browseruse) 是实际存在的技能：有 `SKILL.md` 和 `do.mjs`，Web 启动时会被加载为 `browseruse_do` 并显示设置齿轮。`do.mjs` 协议与 skill code 插件由 `kolorbot-web` 实现，不在本包。
@@ -74,7 +76,7 @@ formatSkillsBlock(registry.list()); // <system-skills>id - description...</syste
 ## 测试
 
 ```bash
-pnpm --filter kolorbot-skills test
+pnpm --filter kolocore-skills test
 ```
 
 当前 9 个测试：frontmatter 标量/块、按 id 排序、描述回退、多根合并与优先级、v2 签名（正文变化不改、source 等变化会改）、详情/文件列表、未知 id/缺失根、`formatSkillsBlock`、环境根解析。Node >=20.10。

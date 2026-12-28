@@ -1,9 +1,9 @@
 {
-  "name": "kolorbot",
+  "name": "kolocore",
   "version": "0.4.0",
   "private": true,
   "type": "module",
-  "description": "KolorBot - a local Node.js agent runtime and web chat UI with one long conversation, round summaries and scheduled triggers.",
+  "description": "KolorCore - a local Node.js agent runtime and web UI with workspace-scoped chats, manual /compact, scheduled triggers, skills and notifications.",
   "packageManager": "pnpm@10.33.0",
   "engines": {
     "node": ">=22.5"
@@ -12,13 +12,13 @@
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
-    "demo": "pnpm build && pnpm --filter kolorbot-agent-loop demo",
-    "demo:quickstart": "pnpm --filter kolorbot-agent-loop demo:quickstart",
+    "demo": "pnpm build && pnpm --filter kolocore-agent-loop demo",
+    "demo:quickstart": "pnpm --filter kolocore-agent-loop demo:quickstart",
     "web": "tsx --tsconfig tsconfig.dev.json packages/kolorbot-web/src/bin.ts run web",
     "web:dist": "pnpm build && node packages/kolorbot-web/dist/src/bin.js run web"
   },
   "dependencies": {
-    "kolorbot-agent-loop": "workspace:*"
+    "kolocore-agent-loop": "workspace:*"
   },
   "devDependencies": {
     "tsx": "^4.23.15"

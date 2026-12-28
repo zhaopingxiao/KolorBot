@@ -1,9 +1,10 @@
-﻿import { createServer, type ServerResponse } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 export interface MockModelContext {
   index: number;
   messages: Array<{ role: string; content: unknown }>;
+  tools: Array<{ type: string; function: { name: string } }>;
   res: ServerResponse;
   send(value: unknown): void;
   fin(): void;
@@ -11,7 +12,10 @@ export interface MockModelContext {
 
 export interface MockModelServer {
   url: string;
-  calls: Array<{ messages: Array<{ role: string; content: unknown }> }>;
+  calls: Array<{
+    messages: Array<{ role: string; content: unknown }>;
+    tools: Array<{ type: string; function: { name: string } }>;
+  }>;
   close(): Promise<void>;
 }
 
@@ -24,13 +28,16 @@ export async function startMockModelServer(
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk as Buffer));
-    let body: { messages?: Array<{ role: string; content: unknown }> } = {};
+    let body: {
+      messages?: Array<{ role: string; content: unknown }>;
+      tools?: Array<{ type: string; function: { name: string } }>;
+    } = {};
     try {
       body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as typeof body;
     } catch {
       // keep empty
     }
-    calls.push({ messages: body.messages ?? [] });
+    calls.push({ messages: body.messages ?? [], tools: body.tools ?? [] });
     const index = calls.length - 1;
 
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
@@ -38,6 +45,7 @@ export async function startMockModelServer(
     const context: MockModelContext = {
       index,
       messages: body.messages ?? [],
+      tools: body.tools ?? [],
       res: response,
       send(value) {
         if (!done) response.write(`data: ${JSON.stringify(value)}\n\n`);

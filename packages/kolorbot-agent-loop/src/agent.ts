@@ -1,4 +1,4 @@
-import { FRAME_TOOLS, callFrameTool, type FrameContext } from './frame/tools.js';
+﻿import { FRAME_TOOLS, callFrameTool, type FrameContext } from './frame/tools.js';
 import type { BackgroundBashManager } from './frame/background.js';
 import { resolveConfig, type KolorConfig, type ResolvedKolorConfig } from './config.js';
 import { validateAgentContext } from './context.js';
@@ -79,7 +79,7 @@ interface TurnState {
 }
 
 /**
- * The KolorBot agent loop.
+ * The KolorCore agent loop.
  *
  * One `run()` is one turn: the loop asks the model for a completion, streams
  * the text, dispatches any tool calls (parallel where allowed), appends every

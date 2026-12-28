@@ -1,13 +1,13 @@
 {
-  "name": "kolorbot-web",
+  "name": "kolocore-web",
   "version": "0.4.0",
-  "description": "KolorBot Web: local long-conversation chat UI, round summaries, scheduled triggers, skills, notifications and model providers.",
+  "description": "KolorCore Web: workspace-scoped chats stored in <workspace>/.kolorcore/chats.db, manual /compact, scheduled triggers, skills, notifications and model providers.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
   "bin": {
-    "kolorbot-web": "./dist/src/bin.js"
+    "kolocore-web": "./dist/src/bin.js"
   },
   "exports": {
     ".": {
@@ -31,10 +31,8 @@
     "start": "node dist/src/bin.js"
   },
   "dependencies": {
-    "kolorbot-agent-loop": "workspace:*",
-    "kolorbot-memory": "workspace:*",
-    "kolorbot-conversation": "workspace:*",
-    "kolorbot-skills": "workspace:*"
+    "kolocore-agent-loop": "workspace:*",
+    "kolocore-skills": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",

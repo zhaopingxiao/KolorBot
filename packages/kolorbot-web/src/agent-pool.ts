@@ -1,11 +1,11 @@
-import { createHash } from 'node:crypto';
+﻿import { createHash } from 'node:crypto';
 import {
   KolorAgent,
   type AgentMessage,
   type KolorEvent,
   type KolorFrameOptions,
   type ToolDefinition,
-} from 'kolorbot-agent-loop';
+} from 'kolocore-agent-loop';
 import type { ModelTarget } from './providers.js';
 
 export interface AgentPoolOptions {

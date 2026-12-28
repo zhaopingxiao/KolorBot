@@ -7,3 +7,5 @@ coverage/
 .pnpm-store/
 logs/
 .tmp-restart-test/
+.kolorcore/
+.kolorbot/

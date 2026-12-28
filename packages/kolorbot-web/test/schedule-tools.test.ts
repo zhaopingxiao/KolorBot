@@ -1,9 +1,9 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import type { ToolDefinition, ToolExecutionContext } from 'kolorbot-agent-loop';
+import type { ToolDefinition, ToolExecutionContext } from 'kolocore-agent-loop';
 import { ScheduleStore } from '../src/schedule-store.js';
 import { createScheduleTools } from '../src/schedule-tools.js';
 

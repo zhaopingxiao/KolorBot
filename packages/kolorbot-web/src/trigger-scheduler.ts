@@ -1,4 +1,4 @@
-import { runCodeTask, type CodeTaskInput, type CodeTaskRunResult } from './code-task-runner.js';
+﻿import { runCodeTask, type CodeTaskInput, type CodeTaskRunResult } from './code-task-runner.js';
 import type { ScheduleTask, ScheduleStore } from './schedule-store.js';
 
 const MINUTE = 60_000;
@@ -17,7 +17,7 @@ export type TriggerDeliveryResult = 'sent' | 'busy' | 'error';
 export interface TriggerSchedulerOptions {
   store: ScheduleStore;
   /**
-   * Deliver a `task` system notice to the main conversation. Return `busy`
+   * Deliver a `task` system notice to the owning chat. Return `busy`
    * when the main AI is currently handling a turn; the scheduler must then skip
    * this occurrence without queueing it.
    */
@@ -45,7 +45,7 @@ type TimeTaskType = 'once' | 'chain' | 'frequency';
  * The single scheduler for the four trigger types.
  *
  * It never runs a background AI agent. When a trigger fires it only delivers a
- * `task` system notice into the main conversation. The main conversation then
+ * `task` system notice into the owning chat. The owning chat then
  * follows up. If the main AI is busy, the occurrence is skipped (frequency and
  * code tasks naturally continue; a chain becomes `missed` so it is visible
  * rather than silently disappearing).
@@ -225,7 +225,7 @@ export class TriggerScheduler {
         this.#store.update(task.id, { status: 'completed', nextAt: null, waitReason: null });
         this.#store.recordTriggered(task.id, at);
       } else {
-        const reason = '主对话正在处理任务，本次触发未发送通知';
+        const reason = '所属会话正在处理任务，本次触发未发送通知';
         this.#store.update(task.id, { status: 'completed', nextAt: null, waitReason: reason });
         this.#store.recordSkipped(task.id, at, reason);
       }
@@ -237,11 +237,11 @@ export class TriggerScheduler {
         this.#store.update(task.id, {
           status: 'waiting',
           nextAt: null,
-          waitReason: '已触发，等待主对话用 schedule_update 设置下一次时间，或用 schedule_complete 完成任务。',
+          waitReason: '已触发，等待所属会话用 schedule_update 设置下一次时间，或用 schedule_complete 完成任务。',
         });
         this.#store.recordTriggered(task.id, at);
       } else {
-        const reason = '触发时主对话正在处理任务，通知未发送；请用 schedule_update 设置下一次时间或完成。';
+        const reason = '触发时所属会话正在处理任务，通知未发送；请用 schedule_update 设置下一次时间或完成。';
         this.#store.update(task.id, { status: 'missed', nextAt: null, waitReason: reason });
         this.#store.recordSkipped(task.id, at, reason);
       }
@@ -260,7 +260,7 @@ export class TriggerScheduler {
       this.#store.update(task.id, { status: 'active', nextAt, waitReason: null });
       this.#store.recordTriggered(task.id, at);
     } else {
-      const reason = '主对话正在处理任务，本次触发未发送通知';
+      const reason = '所属会话正在处理任务，本次触发未发送通知';
       this.#store.update(task.id, { status: 'active', ...(nextAt === undefined ? {} : { nextAt }) });
       this.#store.recordSkipped(task.id, at, reason);
       if (nextAt === undefined) {
@@ -381,7 +381,7 @@ export class TriggerScheduler {
       if (delivery === 'sent') {
         this.#store.recordTriggered(id, at);
       } else if (delivery === 'busy') {
-        const reason = '主对话正在处理任务，本次代码触发未发送通知';
+        const reason = '所属会话正在处理任务，本次代码触发未发送通知';
         this.#store.recordSkipped(id, at, reason);
       } else {
         const reason = '代码触发通知投递失败';

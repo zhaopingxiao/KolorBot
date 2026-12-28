@@ -1,14 +1,17 @@
-/* KolorBot web client: vanilla ES module, no build step. */
+/* KolorCore web client: vanilla ES module, no build step. */
 
 const $ = (selector) => document.querySelector(selector);
 
 const state = {
-  /** Single conversation: topics, segments and messages. */
+  /** Active workspace and chat. Workspaces are directories chosen by the user. */
+  workspaces: [],
+  workspaceId: null,
+  chats: [],
+  chatId: null,
+  /** Active chat plus its stored messages. */
   conversation: null,
   conversationSignature: '',
-  agent: null,
-  currentTopic: null,
-  /** Virtual session used by the live-run/SSE code (always id `main`). */
+  /** Active chat used by the live-run/SSE code. */
   session: null,
   running: false,
   runningIds: new Set(),
@@ -17,12 +20,14 @@ const state = {
   providerData: null,
   /** A message typed while a turn was running; sent when it finishes. */
   queued: null,
-  /** Optimistic user bubble shown while the topic is being classified. */
+  /** Optimistic user bubble shown before the server starts the turn. */
   pending: null,
-  /** Current page: chat | skills | schedule | tasks | notifications | models. */
+  /** True while the /compact endpoint is compressing the current chat. */
+  compacting: false,
+  /** Current folder listing shown by the workspace folder picker. */
+  folder: null,
+  /** Current page: chat | skills | schedule | notifications | models. */
   page: 'chat',
-  topicSlug: null,
-  topicDate: null,
 };
 
 /* ---------------- helpers ---------------- */
@@ -297,76 +302,424 @@ async function api(path, options = {}) {
   return data;
 }
 
-/* ---------------- agent card ---------------- */
+/* ---------------- workspaces & chats ---------------- */
 
-async function loadAgent() {
-  try {
-    state.agent = await api('/api/agent');
-  } catch {
-    state.agent = null;
-  }
-  renderAgent();
+function chatQuery(extra = '') {
+  const params = new URLSearchParams();
+  if (state.workspaceId) params.set('workspace', state.workspaceId);
+  if (state.chatId) params.set('chat', state.chatId);
+  return `?${params.toString()}${extra === '' ? '' : `&${extra}`}`;
 }
 
-function renderAgent() {
-  const data = state.agent;
-  const name = String(data?.name ?? 'KolorBot').trim() || 'KolorBot';
-  $('#agent-name').textContent = name;
-  $('#agent-name').title = name;
-  const fallback = $('#agent-avatar-fallback');
-  const image = $('#agent-avatar-image');
-  fallback.textContent = name.slice(0, 1).toUpperCase();
-  if (typeof data?.avatarUrl === 'string' && data.avatarUrl !== '') {
-    image.onerror = () => {
-      image.classList.add('hidden');
-      fallback.classList.remove('hidden');
-    };
-    image.src = data.avatarUrl;
-    image.classList.remove('hidden');
-    fallback.classList.add('hidden');
+function activeWorkspace() {
+  return state.workspaces.find((workspace) => workspace.id === state.workspaceId) ?? null;
+}
+
+function setComposerEnabled(enabled) {
+  const input = $('#input');
+  input.disabled = !enabled;
+  input.placeholder = enabled ? '给 KolorCore 发消息…' : '先添加工作区并新建会话';
+  $('#send').disabled = !enabled;
+}
+
+function renderWorkspaceSelect() {
+  const select = $('#workspace-select');
+  select.innerHTML = '';
+  if (state.workspaces.length === 0) {
+    const option = document.createElement('option');
+    option.value = '';
+    option.textContent = '还没有工作区';
+    select.appendChild(option);
+    select.disabled = true;
   } else {
-    image.classList.add('hidden');
-    image.removeAttribute('src');
-    fallback.classList.remove('hidden');
+    select.disabled = false;
+    for (const workspace of state.workspaces) {
+      const option = document.createElement('option');
+      option.value = workspace.id;
+      option.textContent = workspace.name;
+      select.appendChild(option);
+    }
+    select.value = state.workspaceId ?? '';
+  }
+  const workspace = activeWorkspace();
+  const path = $('#workspace-path');
+  path.textContent = workspace?.path ?? '';
+  path.title = workspace?.path ?? '';
+  $('#workspace-rename').disabled = workspace === null;
+  $('#workspace-delete').disabled = workspace === null;
+}
+
+function renderChatList() {
+  const list = $('#chat-list');
+  list.innerHTML = '';
+  if (state.chats.length === 0) {
+    const hint = el('p', 'chat-list-empty', state.workspaceId ? '还没有会话' : '添加工作区后可新建会话');
+    list.appendChild(hint);
+    return;
+  }
+  for (const chat of state.chats) {
+    const row = el('div', 'chat-row');
+    const item = el('button', `session${chat.id === state.chatId ? ' active' : ''}`);
+    item.type = 'button';
+    item.title = chat.name;
+    item.appendChild(el('span', 'session-name', chat.name));
+    if (chat.running || state.runningIds.has(chat.id)) {
+      item.appendChild(el('span', 'running-dot'));
+    }
+    item.addEventListener('click', () => void selectChat(chat.id));
+    item.addEventListener('dblclick', (event) => {
+      event.preventDefault();
+      void renameChatPrompt(chat);
+    });
+    item.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      void deleteChatPrompt(chat);
+    });
+    const actions = el('div', 'chat-row-actions');
+    const rename = el('button', 'chat-action', '✎');
+    rename.type = 'button';
+    rename.title = '会话改昵称';
+    rename.setAttribute('aria-label', `重命名会话 ${chat.name}`);
+    rename.addEventListener('click', () => void renameChatPrompt(chat));
+    const remove = el('button', 'chat-action danger', '×');
+    remove.type = 'button';
+    remove.title = '删除会话';
+    remove.setAttribute('aria-label', `删除会话 ${chat.name}`);
+    remove.addEventListener('click', () => void deleteChatPrompt(chat));
+    actions.append(rename, remove);
+    row.append(item, actions);
+    list.appendChild(row);
   }
 }
 
-/* ---------------- sessions ---------------- */
+async function renameChatPrompt(chat) {
+  const name = window.prompt('会话昵称', chat.name);
+  if (name === null || name.trim() === '') return;
+  try {
+    await api(
+      `/api/workspaces/${encodeURIComponent(state.workspaceId)}/chats/${encodeURIComponent(chat.id)}`,
+      { method: 'PATCH', body: JSON.stringify({ name: name.trim() }) },
+    );
+    await loadChats(false);
+    await loadConversation();
+    toast('会话昵称已修改');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
 
-/** Load the single conversation and rebuild the header. */
+async function deleteChatPrompt(chat) {
+  if (!window.confirm(`删除会话「${chat.name}」及其消息？工作区目录不会删除。`)) return;
+  try {
+    await api(
+      `/api/workspaces/${encodeURIComponent(state.workspaceId)}/chats/${encodeURIComponent(chat.id)}`,
+      { method: 'DELETE' },
+    );
+    if (state.chatId === chat.id) {
+      detachRun();
+      state.chatId = null;
+    }
+    await loadChats(true);
+    await loadConversation();
+    toast('会话已删除');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function renameWorkspacePrompt() {
+  const workspace = activeWorkspace();
+  if (!workspace) return;
+  const name = window.prompt('工作区昵称', workspace.name);
+  if (name === null || name.trim() === '') return;
+  try {
+    const data = await api(`/api/workspaces/${encodeURIComponent(workspace.id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name: name.trim() }),
+    });
+    state.workspaces = state.workspaces.map((entry) =>
+      entry.id === workspace.id ? { ...entry, ...data.workspace } : entry,
+    );
+    renderWorkspaceSelect();
+    renderHeader();
+    toast('工作区昵称已修改');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function deleteWorkspacePrompt() {
+  const workspace = activeWorkspace();
+  if (!workspace) return;
+  if (
+    !window.confirm(
+      `从 KolorCore 删除工作区「${workspace.name}」？\n不会删除目录，也不会删除其中的 .kolorcore 会话数据。`,
+    )
+  ) {
+    return;
+  }
+  try {
+    detachRun();
+    clearPendingTurn();
+    state.queued = null;
+    await api(`/api/workspaces/${encodeURIComponent(workspace.id)}`, { method: 'DELETE' });
+    localStorage.removeItem(`kolocore.chat.${workspace.id}`);
+    state.workspaceId = null;
+    state.chatId = null;
+    state.conversationSignature = '';
+    await loadWorkspaces();
+    await loadConversation();
+    renderMessages(true);
+    refreshWorkspacePage();
+    toast('工作区已删除');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+function refreshWorkspacePage() {
+  if (state.page === 'schedule') void loadTriggerSchedules();
+  else if (state.page === 'notifications') void loadNotifications();
+}
+
+async function loadWorkspaces() {
+  let data;
+  try {
+    data = await api('/api/workspaces');
+  } catch (error) {
+    toast(error.message, 'error');
+    data = { workspaces: [] };
+  }
+  state.workspaces = data?.workspaces ?? [];
+  const saved = localStorage.getItem('kolocore.workspace') ?? '';
+  state.workspaceId = state.workspaces.some((workspace) => workspace.id === saved)
+    ? saved
+    : (state.workspaces[0]?.id ?? null);
+  renderWorkspaceSelect();
+  await loadChats(false);
+}
+
+async function createWorkspace(path) {
+  const value = String(path ?? '').trim();
+  if (value === '') return false;
+  try {
+    const data = await api('/api/workspaces', {
+      method: 'POST',
+      body: JSON.stringify({ path: value }),
+    });
+    const id = data?.workspace?.id;
+    if (!id) return false;
+    localStorage.setItem('kolocore.workspace', id);
+    await loadWorkspaces();
+    await selectWorkspace(id);
+    toast('工作区已添加');
+    return true;
+  } catch (error) {
+    toast(error.message, 'error');
+    return false;
+  }
+}
+
+async function selectWorkspace(id) {
+  if (!id || id === state.workspaceId && state.chats.length > 0) return;
+  detachRun();
+  state.workspaceId = id;
+  state.chatId = null;
+  state.conversationSignature = '';
+  localStorage.setItem('kolocore.workspace', id);
+  renderWorkspaceSelect();
+  await loadChats(false);
+  await loadConversation();
+  if (state.chatId && state.runningIds.has(state.chatId)) await attachLive(state.chatId);
+  refreshWorkspacePage();
+}
+
+/* ---------------- folder picker ---------------- */
+
+async function openFolderPicker() {
+  const dialog = $('#folder-dialog');
+  state.folder = null;
+  $('#folder-error').textContent = '';
+  $('#folder-list').innerHTML = '';
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else dialog.setAttribute('open', '');
+  await loadFolder(activeWorkspace()?.path ?? '');
+}
+
+function closeFolderPicker() {
+  const dialog = $('#folder-dialog');
+  if (typeof dialog.close === 'function') dialog.close();
+  else dialog.removeAttribute('open');
+}
+
+async function loadFolder(path) {
+  const errorNode = $('#folder-error');
+  errorNode.textContent = '';
+  try {
+    const suffix = path === '' ? '' : `?path=${encodeURIComponent(path)}`;
+    state.folder = await api(`/api/fs/directories${suffix}`);
+    renderFolderPicker();
+  } catch (error) {
+    errorNode.textContent = error.message;
+  }
+}
+
+function renderFolderPicker() {
+  const data = state.folder;
+  if (data === null) return;
+  $('#folder-current').textContent = data.path;
+  $('#folder-current').title = data.path;
+  $('#folder-up').disabled = !data.parent;
+  const roots = $('#folder-roots');
+  roots.innerHTML = '';
+  for (const root of data.roots ?? []) {
+    const option = document.createElement('option');
+    option.value = root;
+    option.textContent = root;
+    roots.appendChild(option);
+  }
+  roots.value = data.root;
+  const list = $('#folder-list');
+  list.innerHTML = '';
+  if (data.directories.length === 0) {
+    list.appendChild(el('p', 'folder-empty', '这个文件夹里没有子文件夹。可以直接选择当前文件夹。'));
+    return;
+  }
+  for (const directory of data.directories) {
+    const item = el('button', 'folder-item');
+    item.type = 'button';
+    item.title = directory.path;
+    item.append(el('span', 'folder-icon', '▸'), el('span', 'folder-name', directory.name));
+    item.addEventListener('click', () => void loadFolder(directory.path));
+    list.appendChild(item);
+  }
+}
+
+async function loadChats(autoSelect) {
+  state.runningIds = new Set();
+  if (!state.workspaceId) {
+    state.chats = [];
+    state.chatId = null;
+    state.session = null;
+    state.conversation = null;
+    renderChatList();
+    renderHeader();
+    renderMessages(true);
+    setComposerEnabled(false);
+    return;
+  }
+  const data = await api(`/api/workspaces/${encodeURIComponent(state.workspaceId)}/chats`);
+  state.chats = data?.chats ?? [];
+  const saved = localStorage.getItem(`kolocore.chat.${state.workspaceId}`) ?? '';
+  if (state.chatId && !state.chats.some((chat) => chat.id === state.chatId)) state.chatId = null;
+  if (!state.chatId) {
+    state.chatId = state.chats.some((chat) => chat.id === saved)
+      ? saved
+      : (state.chats[0]?.id ?? null);
+  }
+  if (state.chatId) localStorage.setItem(`kolocore.chat.${state.workspaceId}`, state.chatId);
+  renderChatList();
+  if (state.chatId && state.chats.find((chat) => chat.id === state.chatId)?.running) {
+    state.runningIds.add(state.chatId);
+  }
+}
+
+async function newChat() {
+  if (!state.workspaceId) {
+    toast('请先添加一个工作区', 'error');
+    return;
+  }
+  try {
+    const data = await api(`/api/workspaces/${encodeURIComponent(state.workspaceId)}/chats`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    const chat = data?.chat;
+    if (!chat) return;
+    detachRun();
+    state.chatId = chat.id;
+    localStorage.setItem(`kolocore.chat.${state.workspaceId}`, chat.id);
+    await loadChats(true);
+    await loadConversation();
+    showPage('chat');
+    renderMessages(true);
+    clearPendingTurn();
+    state.queued = null;
+    $('#input').value = '';
+    $('#input').focus();
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function selectChat(id) {
+  if (!id) return;
+  if (id === state.chatId && state.live === null) {
+    if (state.page !== 'chat') showPage('chat');
+    return;
+  }
+  detachRun();
+  clearPendingTurn();
+  state.chatId = id;
+  state.conversationSignature = '';
+  state.queued = null;
+  localStorage.setItem(`kolocore.chat.${state.workspaceId}`, id);
+  renderChatList();
+  await loadConversation();
+  showPage('chat');
+  renderMessages(true);
+  if (state.runningIds.has(id)) await attachLive(id);
+}
+
+/** Load the active chat and rebuild the header. */
 async function loadConversation() {
-  const data = await api('/api/conversation');
+  if (!state.workspaceId || !state.chatId) {
+    state.conversation = null;
+    state.session = null;
+    state.runningIds = new Set();
+    setComposerEnabled(false);
+    renderHeader();
+    renderMessages(true);
+    return;
+  }
+  let data;
+  try {
+    data = await api(`/api/conversation${chatQuery()}`);
+  } catch {
+    state.conversation = null;
+    state.session = null;
+    state.runningIds = new Set();
+    setComposerEnabled(false);
+    renderHeader();
+    renderMessages(true);
+    return;
+  }
   state.conversation = data.conversation;
-  state.currentTopic = data.current?.topic ?? null;
   const messages = state.conversation?.messages ?? [];
-  const today = localDateKey(new Date());
-  const todayMessages = messages.filter((entry) => {
-    const at = entry.createdAt === undefined ? null : new Date(entry.createdAt);
-    return at !== null && !Number.isNaN(at.getTime()) && localDateKey(at) === today;
-  });
-  const last = todayMessages[todayMessages.length - 1];
+  const last = messages[messages.length - 1];
   state.session = {
-    id: 'main',
-    name: state.currentTopic?.name ?? '对话',
-    topic: state.currentTopic?.name ?? '',
-    messageCount: todayMessages.length,
-    updatedAt: last?.createdAt ?? null,
+    id: state.conversation.id,
+    name: state.conversation.name ?? '会话',
+    messageCount: state.conversation.messageCount ?? messages.length,
+    updatedAt: state.conversation.updatedAt ?? last?.createdAt ?? null,
     context: [],
   };
+  state.runningIds = new Set();
   try {
-    const live = await api('/api/sessions/main');
-    state.runningIds = live.running === true ? new Set(['main']) : new Set();
+    const live = await api(`/api/run${chatQuery()}`);
+    if (live.running === true) state.runningIds.add(state.session.id);
   } catch {
-    state.runningIds = new Set();
+    // best-effort
   }
   const signature = [
-    state.currentTopic?.name ?? '',
-    state.conversation?.segments.length ?? 0,
+    state.session.id,
+    state.session.name,
     messages.length,
     last?.id ?? '',
   ].join(':');
   const changed = signature !== state.conversationSignature;
   state.conversationSignature = signature;
+  setComposerEnabled(true);
   renderHeader();
   if (changed && state.page === 'chat' && state.live === null && state.pending === null) {
     renderMessages(false);
@@ -374,34 +727,41 @@ async function loadConversation() {
   syncBusy();
 }
 
-// Older call sites still say "loadSessions"; there is only one conversation now.
+// Older call sites still say "loadSessions".
 const loadSessions = loadConversation;
-function renderSessions() {}
-
-async function selectSession(_id) {
-  await loadConversation();
+function renderSessions() {
+  renderChatList();
 }
 
-function newChat() {
-  document.querySelector('#input').value = '';
-  document.querySelector('#input').focus();
+async function selectSession(id) {
+  if (id !== state.chatId) await selectChat(id);
 }
 
 const PAGES = {
-  chat: { title: '对话', subtitle: '' },
+  chat: { title: '会话', subtitle: '' },
   skills: { title: '技能', subtitle: 'Agent 专属技能 / agent/skills' },
-  schedule: { title: '定时', subtitle: '四种触发 / 主对话通知' },
-  tasks: { title: '历史', subtitle: '轮次概括 / 压缩概括' },
-  notifications: { title: '通知', subtitle: '对话消息' },
+  schedule: { title: '定时', subtitle: '四种触发 / 按会话投递' },
+  notifications: { title: '通知', subtitle: '工作区通知收件箱' },
   models: { title: '模型', subtitle: '厂商集成 / OpenAI v1 / 代码接入' },
 };
 
 function pageFromHash() {
   if (location.hash.startsWith('#/schedule')) return 'schedule';
-  if (location.hash.startsWith('#/tasks')) return 'tasks';
   if (location.hash.startsWith('#/notifications')) return 'notifications';
   const match = /^#\/(chat|skills|models)$/.exec(location.hash);
   return match === null ? 'chat' : match[1];
+}
+
+function closeSettingsMenu() {
+  $('#settings-menu').classList.add('hidden');
+  $('#settings-toggle').setAttribute('aria-expanded', 'false');
+}
+
+function toggleSettingsMenu() {
+  const menu = $('#settings-menu');
+  const open = menu.classList.contains('hidden');
+  menu.classList.toggle('hidden', !open);
+  $('#settings-toggle').setAttribute('aria-expanded', String(open));
 }
 
 function showPage(name, syncHash = true) {
@@ -411,17 +771,13 @@ function showPage(name, syncHash = true) {
   for (const page of document.querySelectorAll('.page')) {
     page.classList.toggle('hidden', page.id !== `page-${name}`);
   }
-  for (const item of document.querySelectorAll('.sidebar-nav [data-page]')) {
+  for (const item of document.querySelectorAll('.sidebar-nav [data-page], #settings-menu [data-page]')) {
     item.classList.toggle('active', item.dataset.page === name);
   }
-  const agentCard = $('#agent-card');
-  agentCard?.classList.toggle('active', name === 'chat');
-  if (name === 'chat') agentCard?.setAttribute('aria-current', 'page');
-  else agentCard?.removeAttribute('aria-current');
+  $('#settings-toggle').classList.toggle('active', name === 'skills' || name === 'models');
+  closeSettingsMenu();
   if (syncHash) {
-    if (name === 'tasks') {
-      if (location.hash !== '#/tasks') location.hash = '#/tasks';
-    } else if (name === 'notifications') {
+    if (name === 'notifications') {
       if (location.hash !== '#/notifications') location.hash = '#/notifications';
     } else if (pageFromHash() !== name) {
       location.hash = `#/${name}`;
@@ -431,10 +787,6 @@ function showPage(name, syncHash = true) {
   renderHeader();
   if (name === 'schedule') {
     void loadTriggerSchedules();
-    return;
-  }
-  if (name === 'tasks') {
-    void loadTaskSummaries();
     return;
   }
   if (name === 'notifications') {
@@ -453,14 +805,17 @@ function showPage(name, syncHash = true) {
 function renderHeader() {
   const session = state.session;
   const page = PAGES[state.page] ?? PAGES.chat;
-  $('#session-title').textContent = state.page === 'chat' ? '对话' : page.title;
+  $('#session-title').textContent =
+    state.page === 'chat' ? (session?.name || '会话') : page.title;
   $('#session-meta').textContent =
     state.page === 'chat'
-      ? session
-        ? session.updatedAt
-          ? timeAgo(session.updatedAt)
-          : ''
-        : ''
+      ? state.compacting
+        ? '正在压缩会话…'
+        : state.chatId
+        ? `${activeWorkspace()?.name ?? ''}${session?.updatedAt ? ` · ${timeAgo(session.updatedAt)}` : ''}`
+        : activeWorkspace()
+          ? '先新建一个会话'
+          : '先添加一个工作区目录'
       : page.subtitle;
 }
 
@@ -807,41 +1162,6 @@ function hhmm(iso) {
   if (Number.isNaN(date.getTime())) return '';
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
-/* ---------------- task summaries ---------------- */
-
-async function loadTaskSummaries() {
-  const list = $('#task-summary-list');
-  if (list === null) return;
-  let data;
-  try {
-    data = await api('/api/tasks');
-  } catch (error) {
-    toast(error.message, 'error');
-    return;
-  }
-  const summaries = data?.summaries ?? [];
-  list.innerHTML = '';
-  if (summaries.length === 0) {
-    list.appendChild(el('p', 'topic-empty', '还没有轮次概括。每轮对话结束后会自动生成。'));
-    return;
-  }
-  for (const summary of [...summaries].reverse()) {
-    const card = el('article', 'notice-card task-summary-card');
-    const head = el('div', 'notice-head');
-    head.appendChild(el('span', 'notice-source', `第 ${summary.roundIndex} 轮`));
-    const category = summary.userCategory ?? 'user';
-    head.appendChild(
-      el('span', `task-category task-category-${category}`, category),
-    );
-    head.appendChild(el('span', 'notice-time', summary.dayKey));
-    if (summary.compressedAt) head.appendChild(el('span', 'task-kind', '压缩概括'));
-    card.appendChild(head);
-    const body = el('div', 'task-detail', summary.summary);
-    card.appendChild(body);
-    list.appendChild(card);
-  }
-}
-
 /* ---------------- notifications ---------------- */
 
 const NOTICE_SOURCE_LABELS = {
@@ -865,9 +1185,15 @@ function formatNoticeTime(iso) {
 async function loadNotifications() {
   const list = $('#notice-list');
   if (list === null) return;
+  if (!state.workspaceId) {
+    $('#notice-count').textContent = '0 条通知';
+    list.innerHTML = '';
+    list.appendChild(el('p', 'topic-empty', '先添加并选择工作区。'));
+    return;
+  }
   let data;
   try {
-    data = await api('/api/notifications');
+    data = await api(`/api/notifications?workspace=${encodeURIComponent(state.workspaceId)}`);
   } catch (error) {
     toast(error.message, 'error');
     return;
@@ -876,7 +1202,7 @@ async function loadNotifications() {
   $('#notice-count').textContent = `${notices.length} 条通知`;
   list.innerHTML = '';
   if (notices.length === 0) {
-    list.appendChild(el('p', 'topic-empty', '还没有通知。心跳、定时项目或对话发送的通知会显示在这里。'));
+    list.appendChild(el('p', 'topic-empty', '还没有通知。会话或定时任务中的 send_notification 会显示在这里。'));
     return;
   }
   for (const notice of notices) list.appendChild(renderNotice(notice));
@@ -897,7 +1223,10 @@ function renderNotice(notice) {
   remove.type = 'button';
   remove.addEventListener('click', async () => {
     try {
-      await api(`/api/notifications/${encodeURIComponent(notice.id)}`, { method: 'DELETE' });
+      await api(
+        `/api/notifications/${encodeURIComponent(notice.id)}?workspace=${encodeURIComponent(state.workspaceId)}`,
+        { method: 'DELETE' },
+      );
       await loadNotifications();
     } catch (error) {
       toast(error.message, 'error');
@@ -944,9 +1273,7 @@ function parseNotice(text) {
 }
 
 function noticeCategory(notice) {
-  return notice.name === 'wake' || notice.name === 'good_morning' || notice.name === 'task'
-    ? 'time'
-    : 'user';
+  return notice.name === 'task' ? 'time' : 'user';
 }
 
 function noticeInputBlock(notice, category = noticeCategory(notice)) {
@@ -964,6 +1291,24 @@ function noticeInputBlock(notice, category = noticeCategory(notice)) {
   return details;
 }
 
+function compactionCard(view) {
+  const details = el('details', 'compaction-card');
+  const summary = el('summary', 'compaction-summary');
+  summary.appendChild(el('span', 'compaction-title', '会话已压缩'));
+  summary.appendChild(
+    el(
+      'span',
+      'compaction-meta',
+      `${view.compactedMessageCount ?? 0} 条历史消息${view.compactedAt ? ` · ${formatNoticeTime(view.compactedAt)}` : ''}`,
+    ),
+  );
+  details.appendChild(summary);
+  const body = el('div', 'compaction-body assistant-message');
+  body.innerHTML = renderMarkdown(view.compactedSummary ?? '');
+  details.appendChild(body);
+  return details;
+}
+
 function renderMessages(forceBottom = false, note = null) {
   const container = $('#messages');
   const stick = forceBottom || atBottom();
@@ -973,11 +1318,17 @@ function renderMessages(forceBottom = false, note = null) {
   const view = state.conversation;
   if (view === null) return;
   const messages = view.messages ?? [];
-  if (messages.length === 0) {
+  const compacted = typeof view.compactedSummary === 'string' && view.compactedSummary.trim() !== '';
+  if (messages.length === 0 && !compacted) {
     const empty = el('div', 'chat-empty');
     empty.appendChild(el('h2', 'chat-empty-title', '今天有什么可以帮到你？'));
     empty.appendChild(el('p', 'chat-empty-sub', '直接说说你在做什么，或者想改什么。'));
     container.appendChild(empty);
+    return;
+  }
+  if (compacted) container.appendChild(compactionCard(view));
+  if (messages.length === 0) {
+    if (stick) scrollMessagesToBottom();
     return;
   }
 
@@ -1181,9 +1532,12 @@ function dropStream(sessionId) {
 
 function syncBusy() {
   state.running = state.session !== null && state.runningIds.has(state.session.id);
-  $('#send').classList.toggle('hidden', state.running);
-  $('#stop').classList.toggle('hidden', !state.running);
-  if (state.running) $('#model-select').disabled = true;
+  const compacting = state.compacting;
+  $('#send').classList.toggle('hidden', state.running || compacting);
+  $('#stop').classList.toggle('hidden', !state.running || compacting);
+  $('#input').disabled = state.session === null || compacting;
+  $('#send').disabled = state.session === null || compacting;
+  if (state.running || compacting) $('#model-select').disabled = true;
   else renderModelSelect();
   renderHeader();
 }
@@ -1541,8 +1895,8 @@ async function finishRun(sessionId) {
 
   toggleRunning(false, sessionId);
   clearPendingTurn();
+  await loadChats(false).catch(() => {});
   await loadConversation().catch(() => {});
-  void loadAgent();
   // The cancelled marker survives the rebuild; scroll position is kept when
   // the reader was not following the bottom.
   renderMessages(false, cancelled ? '已停止' : null);
@@ -1571,7 +1925,7 @@ async function attachLive(sessionId) {
   toggleRunning(true, sessionId);
   try {
     const completed = await attachRun(sessionId, (signal) =>
-      fetch(`/api/sessions/${sessionId}/stream`, {
+      fetch(`/api/stream${chatQuery()}`, {
         signal,
         headers: { accept: 'text/event-stream' },
       }),
@@ -1585,9 +1939,7 @@ async function attachLive(sessionId) {
 }
 
 const COMMAND_COMPLETIONS = [
-  { value: '/clear', description: '清空对话，只保留最新 20 条概括' },
-  { value: '/self-md-update', description: '按当前对话更新设定' },
-  { value: '/self-md-tell', description: '按后面的内容更新设定' },
+  { value: '/compact', description: '压缩当前会话上下文，保留工作摘要' },
 ];
 
 function hideCommandMenu() {
@@ -1596,7 +1948,7 @@ function hideCommandMenu() {
 
 function chooseCommand(value) {
   const input = $('#input');
-  input.value = value === '/self-md-tell' ? `${value} ` : value;
+  input.value = value;
   input.focus();
   input.style.height = 'auto';
   input.style.height = `${Math.min(input.scrollHeight, 180)}px`;
@@ -1640,19 +1992,27 @@ async function sendMessage() {
   const text = input.value.trim();
   if (text === '') return;
 
-  if (text === '/clear') {
+  if (text === '/compact') {
     input.value = '';
     input.style.height = 'auto';
     hideCommandMenu();
+    if (state.running || state.compacting) {
+      toast('当前会话正在运行，待这一轮结束后再压缩', 'error');
+      return;
+    }
+    state.compacting = true;
+    syncBusy();
     try {
-      const result = await api('/api/clear', { method: 'POST' });
-      state.conversation = null;
-      state.live = null;
+      const result = await api(`/api/compact${chatQuery()}`, { method: 'POST' });
+      await loadChats(false);
       await loadConversation();
       renderMessages(true);
-      toast(`已清空对话，保留 ${result?.kept ?? 0} 条概括`);
+      toast(`已压缩 ${result?.compactedMessageCount ?? 0} 条历史消息`);
     } catch (error) {
       toast(error.message, 'error');
+    } finally {
+      state.compacting = false;
+      syncBusy();
     }
     return;
   }
@@ -1660,7 +2020,7 @@ async function sendMessage() {
   // A turn is already running: queue this text instead of leaving it in the
   // box (pressing Enter again would accumulate the old text into the next send).
   if (state.running) {
-    state.queued = { sessionId: 'main', text };
+    state.queued = { sessionId: state.session?.id ?? null, text };
     input.value = '';
     input.style.height = 'auto';
     hideCommandMenu();
@@ -1681,7 +2041,7 @@ async function sendMessage() {
 
     toggleRunning(true, session.id);
     const completed = await attachRun(session.id, (signal) =>
-      fetch('/api/chat', {
+      fetch(`/api/chat${chatQuery()}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         signal,
@@ -1713,9 +2073,8 @@ async function stopRun() {
   try {
     // The turn ends server side and the stream closes right after, so the
     // live view still receives the final state instead of being cut off.
-    await api('/api/chat/cancel', {
+    await api(`/api/chat/cancel${chatQuery()}`, {
       method: 'POST',
-      body: JSON.stringify({ sessionId: session.id }),
     });
   } catch {
     // The turn may have already finished.
@@ -1802,6 +2161,10 @@ function renderTriggerTask(task) {
   if (task.type === 'code' && task.method) {
     meta.appendChild(el('span', 'task-kind', `方法 ${task.method}`));
   }
+  if (task.chatId) {
+    const chat = state.chats.find((entry) => entry.id === task.chatId);
+    meta.appendChild(el('span', 'task-kind', `会话：${chat?.name ?? task.chatId}`));
+  }
   if (task.nextAt) {
     meta.appendChild(el('span', 'task-due', `下一次 ${formatProjectTime(task.nextAt)}`));
   }
@@ -1815,7 +2178,7 @@ function renderTriggerTask(task) {
   grow.appendChild(el('div', 'task-detail', task.instruction));
   if (task.waitReason) grow.appendChild(el('div', 'task-detail', task.waitReason));
   if (task.type === 'code' && task.repairPending) {
-    grow.appendChild(el('div', 'task-detail', '已请求 AI 修复代码，等待主对话空闲后送达。'));
+    grow.appendChild(el('div', 'task-detail', '已请求 AI 修复代码，等待所属会话空闲后送达。'));
   }
   const stats = [`触发 ${task.triggerCount ?? 0} 次`, `跳过 ${task.skipCount ?? 0} 次`];
   if (task.type === 'code' && task.codeTrueStreak > 0) {
@@ -1836,7 +2199,10 @@ function renderTriggerTask(task) {
     button.type = 'button';
     button.addEventListener('click', async () => {
       try {
-        await api(`/api/schedules/${encodeURIComponent(task.id)}/${action}`, { method: 'POST' });
+        await api(
+          `/api/schedules/${encodeURIComponent(task.id)}/${action}?workspace=${encodeURIComponent(state.workspaceId)}`,
+          { method: 'POST' },
+        );
         await loadTriggerSchedules();
         toast(action === 'pause' ? '定时任务已暂停' : '定时任务已继续');
       } catch (error) {
@@ -1851,7 +2217,10 @@ function renderTriggerTask(task) {
   remove.addEventListener('click', async () => {
     if (!window.confirm(`删除定时任务「${task.name}」？`)) return;
     try {
-      await api(`/api/schedules/${encodeURIComponent(task.id)}`, { method: 'DELETE' });
+      await api(
+        `/api/schedules/${encodeURIComponent(task.id)}?workspace=${encodeURIComponent(state.workspaceId)}`,
+        { method: 'DELETE' },
+      );
       await loadTriggerSchedules();
       toast('定时任务已删除');
     } catch (error) {
@@ -1865,8 +2234,14 @@ function renderTriggerTask(task) {
 async function loadTriggerSchedules() {
   const list = $('#schedule-list');
   if (!list) return;
+  if (!state.workspaceId) {
+    $('#schedule-count').textContent = '0 个任务';
+    list.innerHTML = '';
+    list.appendChild(el('p', 'topic-empty', '先添加并选择工作区。'));
+    return;
+  }
   try {
-    const data = await api('/api/schedules');
+    const data = await api(`/api/schedules?workspace=${encodeURIComponent(state.workspaceId)}`);
     const tasks = data?.tasks ?? [];
     const count = $('#schedule-count');
     if (count) count.textContent = `${tasks.length} 个任务`;
@@ -2655,6 +3030,7 @@ function wire() {
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       closeDrawers();
+      closeSettingsMenu();
       hideCommandMenu();
       closeSkillSettings();
     }
@@ -2684,7 +3060,7 @@ function wire() {
     }
   });
 
-  for (const item of document.querySelectorAll('.sidebar-nav [data-page]')) {
+  for (const item of document.querySelectorAll('.sidebar-nav [data-page], #settings-menu [data-page]')) {
     item.addEventListener('click', () => {
       const page = item.dataset.page;
       if (page === 'skills' && state.page === 'skills') {
@@ -2694,21 +3070,42 @@ function wire() {
       showPage(page);
     });
   }
-  const agentCard = $('#agent-card');
-  const openChatPage = () => showPage('chat');
-  agentCard.addEventListener('click', openChatPage);
-  agentCard.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      openChatPage();
-    }
+  $('#settings-toggle').addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleSettingsMenu();
   });
+  document.addEventListener('click', (event) => {
+    if (event.target.closest('#settings-area') === null) closeSettingsMenu();
+  });
+  $('#workspace-select').addEventListener('change', (event) => {
+    void selectWorkspace(event.target.value);
+  });
+  $('#workspace-add').addEventListener('click', () => void openFolderPicker());
+  $('#workspace-rename').addEventListener('click', () => void renameWorkspacePrompt());
+  $('#workspace-delete').addEventListener('click', () => void deleteWorkspacePrompt());
+  $('#folder-close').addEventListener('click', closeFolderPicker);
+  $('#folder-up').addEventListener('click', () => {
+    if (state.folder?.parent) void loadFolder(state.folder.parent);
+  });
+  $('#folder-home').addEventListener('click', () => void loadFolder(''));
+  $('#folder-roots').addEventListener('change', (event) => void loadFolder(event.target.value));
+  $('#folder-dialog').addEventListener('click', (event) => {
+    if (event.target === $('#folder-dialog')) closeFolderPicker();
+  });
+  $('#folder-choose').addEventListener('click', async () => {
+    if (state.folder === null) return;
+    const chosen = state.folder.path;
+    if (await createWorkspace(chosen)) closeFolderPicker();
+  });
+  $('#new-chat').addEventListener('click', () => void newChat());
   $('#notice-refresh').addEventListener('click', () => void loadNotifications());
   $('#schedule-refresh').addEventListener('click', () => void loadTriggerSchedules());
   $('#notice-clear').addEventListener('click', async () => {
     if (!window.confirm('清空所有通知？')) return;
     try {
-      await api('/api/notifications', { method: 'DELETE' });
+      await api(`/api/notifications?workspace=${encodeURIComponent(state.workspaceId ?? '')}`, {
+        method: 'DELETE',
+      });
       await loadNotifications();
       toast('通知已清空');
     } catch (error) {
@@ -2730,15 +3127,15 @@ function wire() {
       // the live stream and the UI would look frozen on the previous turn.
       if (state.pending !== null) return;
       if (state.live !== null) {
-        const live = await api('/api/sessions/main');
-        if (live.running !== true) await finishRun('main');
+        const live = await api(`/api/run${chatQuery()}`);
+        if (live.running !== true && state.chatId) await finishRun(state.chatId);
         return;
       }
       await loadConversation();
       // Also picks up turns started by /api/message, which have no local
       // optimistic bubble. Attach as soon as the broker reports them.
-      if (state.runningIds.has('main')) {
-        await attachLive('main');
+      if (state.chatId && state.runningIds.has(state.chatId)) {
+        await attachLive(state.chatId);
       }
     } catch {
       // Polling is best-effort.
@@ -2814,7 +3211,7 @@ function closePluginPage(restoreHash = true) {
  * Open a full-screen page from a skill plugin.
  *
  * The page gets its own URL hash, so browser Back closes it and returns to the
- * previous KolorBot page. Render into `root`; everything is plain DOM.
+ * previous KolorCore page. Render into `root`; everything is plain DOM.
  */
 function openPluginPage(options = {}) {
   closePluginPage(false);
@@ -2903,10 +3300,11 @@ async function selectGlobalModel(providerId = '', model = '') {
 async function pluginSendMessage(text, options = {}) {
   const value = String(text ?? '').trim();
   if (value === '') throw new Error('message must not be empty');
+  if (!state.workspaceId || !state.chatId) throw new Error('no active workspace/chat');
   if (options.providerId !== undefined || options.model !== undefined) {
     await selectGlobalModel(options.providerId ?? '', options.model ?? '');
   }
-  const response = await fetch('/api/chat', {
+  const response = await fetch(`/api/chat${chatQuery()}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     signal: options.signal,
@@ -2926,7 +3324,7 @@ async function pluginSendMessage(text, options = {}) {
       if (event.type === 'text/delta' && typeof event.text === 'string') {
         reply += event.text;
       }
-      emitPluginEvent(event, { sessionId: 'main', source: 'plugin' });
+      emitPluginEvent(event, { sessionId: state.chatId, source: 'plugin' });
       try {
         options.onEvent?.(event);
       } catch (error) {
@@ -2955,7 +3353,7 @@ async function loadSkillCode() {
       const module = await import(`${skill.url}${skill.url.includes('?') ? '&' : '?'}v=${Date.now()}`);
       const activate = module.default ?? module.activate;
       if (typeof activate === 'function') {
-        await activate(window.KolorBot);
+        await activate(window.KolorCore);
       }
     } catch (error) {
       console.error(`skill code "${skill.id}" failed to load`, error);
@@ -2963,16 +3361,16 @@ async function loadSkillCode() {
   }
 }
 
-const KolorBot = Object.freeze({
+const KolorCore = Object.freeze({
   version: '1.0',
-  /** Full conversation object: topics, segments and stored messages. */
+  /** Full conversation object with its stored messages. */
   async getConversation() {
-    const data = await api('/api/conversation');
+    const data = await api(`/api/conversation${chatQuery()}`);
     return data.conversation;
   },
   /** Flat stored messages, newest last. */
   async getMessages() {
-    const data = await api('/api/conversation');
+    const data = await api(`/api/conversation${chatQuery()}`);
     return data.conversation?.messages ?? [];
   },
   /** Available providers/models plus the currently active model. */
@@ -2983,32 +3381,12 @@ const KolorBot = Object.freeze({
   async selectModel(providerId = '', model = '') {
     return selectGlobalModel(providerId, model);
   },
-  /** Persona name, raw head-image setting and a browser-usable avatar URL. */
-  async getPersona() {
-    const data = await api('/api/agent');
-    return {
-      name: String(data?.name ?? 'KolorBot'),
-      headImage: String(data?.headImage ?? ''),
-      avatarUrl: String(data?.avatarUrl ?? ''),
-    };
-  },
-  /** Avatar image bytes, or null when the persona has no image. */
-  async getAvatar() {
-    const data = await api('/api/agent');
-    const url = String(data?.avatarUrl ?? '');
-    if (url === '') return null;
-    try {
-      const response = await fetch(url, { cache: 'no-store' });
-      return response.ok ? await response.blob() : null;
-    } catch {
-      return null;
-    }
-  },
   /** Current in-page state snapshot (not a live reference). */
   getState() {
     return {
       page: state.page,
-      currentTopic: state.currentTopic,
+      workspace: activeWorkspace(),
+      chats: state.chats,
       conversation: state.conversation,
       running: state.running,
     };
@@ -3044,19 +3422,18 @@ const KolorBot = Object.freeze({
   },
 });
 
-window.KolorBot = KolorBot;
+// Keep the old global as an alias so existing skill plugins keep working.
+window.KolorCore = KolorCore;
+window.KolorBot = KolorCore;
 addPluginStyle(pluginBaseStyle);
 
 async function init() {
   wire();
-  if (location.hash.startsWith('#/agent')) {
-    window.history.replaceState(null, '', '#/chat');
-  }
   await loadProviders();
-  await loadAgent();
+  await loadWorkspaces();
   await loadConversation();
   showPage(pageFromHash(), false);
-  if (state.runningIds.has('main')) await attachLive('main');
+  if (state.chatId && state.runningIds.has(state.chatId)) await attachLive(state.chatId);
   void loadSkillCode();
 }
 

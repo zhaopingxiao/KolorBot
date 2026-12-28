@@ -1,8 +1,20 @@
-import type { ToolDefinition } from 'kolorbot-agent-loop';
-import type { ConversationStore, NotificationSource } from 'kolorbot-conversation';
+import type { ToolDefinition } from 'kolocore-agent-loop';
+
+export type NotificationSource = 'chat' | 'heartbeat' | 'scheduled' | 'other';
 
 export interface NotificationToolOptions {
   source: NotificationSource;
+  /** Chat that sent the notification, when it is chat-scoped. */
+  chatId?: string;
+}
+
+export interface NotificationWriter {
+  addNotification(input: {
+    content: string;
+    title?: string;
+    source: NotificationSource;
+    chatId?: string;
+  }): { id: string; source: string };
 }
 
 /**
@@ -12,7 +24,7 @@ export interface NotificationToolOptions {
  * source is fixed by the pool so the UI can label where the message came from.
  */
 export function createNotificationTools(
-  store: ConversationStore,
+  store: NotificationWriter,
   options: NotificationToolOptions,
 ): ToolDefinition[] {
   return [
@@ -46,6 +58,7 @@ export function createNotificationTools(
             content,
             ...(title === '' ? {} : { title }),
             source: options.source,
+            ...(options.chatId === undefined ? {} : { chatId: options.chatId }),
           });
           return {
             content: `Notification sent [${notice.id}] (${notice.source}).`,
