@@ -44,15 +44,6 @@ export interface StoredChatMessage {
   createdAt: string;
 }
 
-export interface ChatNotification {
-  id: string;
-  chatId?: string;
-  title?: string;
-  content: string;
-  source: string;
-  createdAt: string;
-}
-
 /** `<workspace>/.kolorcore/chats.db` — all chats of one workspace live here. */
 export function workspaceDbPath(workspace: string): string {
   return join(workspace, '.kolorcore', 'chats.db');
@@ -235,20 +226,12 @@ interface MessageRow {
   created_at: string;
 }
 
-interface NotificationRow {
-  id: string;
-  chat_id: string | null;
-  title: string;
-  content: string;
-  source: string;
-  created_at: string;
-}
-
 /**
  * SQLite storage for every chat belonging to one workspace.
  *
- * Only chat/session state lives here: chats, their messages and notifications.
- * Summaries, history archives and persona data intentionally have no tables.
+ * Only chat/session state lives here: chats and their messages. Feature data
+ * such as notifications belongs to plupins. Summaries, history archives and
+ * persona data intentionally have no tables.
  */
 export class WorkspaceChatStore {
   readonly path: string;
@@ -276,15 +259,6 @@ export class WorkspaceChatStore {
         created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_chat_messages_chat ON chat_messages(chat_id, created_at);
-      CREATE TABLE IF NOT EXISTS chat_notifications (
-        id TEXT PRIMARY KEY,
-        chat_id TEXT,
-        title TEXT NOT NULL DEFAULT '',
-        content TEXT NOT NULL,
-        source TEXT NOT NULL DEFAULT 'other',
-        created_at TEXT NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_chat_notifications_created ON chat_notifications(created_at);
     `);
     const chatColumns = this.#db.prepare('PRAGMA table_info(chats)').all() as unknown as Array<{
       name: string;
@@ -434,48 +408,6 @@ export class WorkspaceChatStore {
     return stored;
   }
 
-  // ---------- notifications (kept as a workspace-level inbox) ----------
-
-  addNotification(input: {
-    content: string;
-    title?: string;
-    source: string;
-    chatId?: string;
-  }): ChatNotification {
-    const id = `notice_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
-    const now = new Date().toISOString();
-    this.#db
-      .prepare(
-        'INSERT INTO chat_notifications (id, chat_id, title, content, source, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-      )
-      .run(id, input.chatId ?? null, input.title ?? '', input.content, input.source, now);
-    return {
-      id,
-      ...(input.chatId === undefined ? {} : { chatId: input.chatId }),
-      ...(input.title === undefined || input.title === '' ? {} : { title: input.title }),
-      content: input.content,
-      source: input.source,
-      createdAt: now,
-    };
-  }
-
-  listNotifications(limit = 200): ChatNotification[] {
-    const rows = this.#db
-      .prepare('SELECT * FROM chat_notifications ORDER BY created_at DESC, rowid DESC LIMIT ?')
-      .all(limit) as unknown as NotificationRow[];
-    return rows.map(toNotification);
-  }
-
-  deleteNotification(id: string): boolean {
-    const result = this.#db.prepare('DELETE FROM chat_notifications WHERE id = ?').run(id);
-    return Number(result.changes) > 0;
-  }
-
-  clearNotifications(): number {
-    const result = this.#db.prepare('DELETE FROM chat_notifications').run();
-    return Number(result.changes);
-  }
-
   close(): void {
     this.#db.close();
   }
@@ -520,17 +452,6 @@ function toStoredChatMessage(row: MessageRow): StoredChatMessage {
     chatId: row.chat_id,
     role: row.role,
     message: JSON.parse(row.data_json) as AgentMessage,
-    createdAt: row.created_at,
-  };
-}
-
-function toNotification(row: NotificationRow): ChatNotification {
-  return {
-    id: row.id,
-    ...(row.chat_id === null ? {} : { chatId: row.chat_id }),
-    ...(row.title === '' ? {} : { title: row.title }),
-    content: row.content,
-    source: row.source,
     createdAt: row.created_at,
   };
 }

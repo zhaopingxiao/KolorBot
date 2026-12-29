@@ -26,8 +26,10 @@ const state = {
   compacting: false,
   /** Current folder listing shown by the workspace folder picker. */
   folder: null,
-  /** Current page: chat | skills | schedule | notifications | models. */
+  /** Current page: chat | skills | schedule | models, or a plupin page id. */
   page: 'chat',
+  /** Active tab inside the Skills & Plugins settings page. */
+  skillsTab: 'skills',
 };
 
 /* ---------------- helpers ---------------- */
@@ -479,7 +481,14 @@ async function deleteWorkspacePrompt() {
 
 function refreshWorkspacePage() {
   if (state.page === 'schedule') void loadTriggerSchedules();
-  else if (state.page === 'notifications') void loadNotifications();
+  else {
+    const controller = plupinPageControllers.get(state.page);
+    if (controller !== undefined && typeof controller.refresh === 'function') {
+      void Promise.resolve(controller.refresh()).catch((error) => {
+        toast(error instanceof Error ? error.message : String(error), 'error');
+      });
+    }
+  }
 }
 
 async function loadWorkspaces() {
@@ -739,17 +748,26 @@ async function selectSession(id) {
 
 const PAGES = {
   chat: { title: '会话', subtitle: '' },
-  skills: { title: '技能', subtitle: 'Agent 专属技能 / agent/skills' },
+  skills: { title: '技能与插件', subtitle: 'Agent Skills / 服务端 plupins' },
   schedule: { title: '定时', subtitle: '四种触发 / 按会话投递' },
-  notifications: { title: '通知', subtitle: '工作区通知收件箱' },
   models: { title: '模型', subtitle: '厂商集成 / OpenAI v1 / 代码接入' },
 };
 
+/** Browser pages contributed at runtime through `/api/plupin-ui`. */
+const plupinPages = new Map();
+const plupinPageControllers = new Map();
+const plupinPageLoads = new Map();
+
 function pageFromHash() {
-  if (location.hash.startsWith('#/schedule')) return 'schedule';
-  if (location.hash.startsWith('#/notifications')) return 'notifications';
-  const match = /^#\/(chat|skills|models)$/.exec(location.hash);
-  return match === null ? 'chat' : match[1];
+  const match = /^#\/([^/?#]+)/.exec(location.hash);
+  if (match === null) return 'chat';
+  let name;
+  try {
+    name = decodeURIComponent(match[1]);
+  } catch {
+    return 'chat';
+  }
+  return name in PAGES ? name : 'chat';
 }
 
 function closeSettingsMenu() {
@@ -777,11 +795,7 @@ function showPage(name, syncHash = true) {
   $('#settings-toggle').classList.toggle('active', name === 'skills' || name === 'models');
   closeSettingsMenu();
   if (syncHash) {
-    if (name === 'notifications') {
-      if (location.hash !== '#/notifications') location.hash = '#/notifications';
-    } else if (pageFromHash() !== name) {
-      location.hash = `#/${name}`;
-    }
+    if (pageFromHash() !== name) location.hash = `#/${name}`;
   }
   closeDrawers();
   renderHeader();
@@ -789,17 +803,170 @@ function showPage(name, syncHash = true) {
     void loadTriggerSchedules();
     return;
   }
-  if (name === 'notifications') {
-    void loadNotifications();
+  if (name === 'skills') {
+    void loadSkillsTab(state.skillsTab);
     return;
   }
-  if (name === 'skills') {
-    if (changed) void loadSkills();
+  if (name === 'models') {
+    if (changed) void loadProviders();
+    return;
+  }
+  if (plupinPages.has(name)) {
+    void showPlupinPage(name);
     return;
   }
   if (!changed) return;
-  if (name === 'models') void loadProviders();
-  else if (state.live === null) renderMessages(false);
+  if (state.live === null) renderMessages(false);
+}
+
+/**
+ * Ask the server for pages/sidebar entries contributed by plupins. Plugin
+ * pages are real top-level pages; their browser modules mount on first open.
+ */
+async function loadPlupinUi() {
+  let data;
+  try {
+    data = await api('/api/plupin-ui');
+  } catch (error) {
+    console.error('could not load plupin UI manifest', error);
+    return;
+  }
+  const pageIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+  const pages = Array.isArray(data?.pages) ? data.pages : [];
+  for (const page of pages) {
+    if (
+      page === null ||
+      typeof page !== 'object' ||
+      typeof page.id !== 'string' ||
+      !pageIdPattern.test(page.id) ||
+      page.id in PAGES ||
+      plupinPages.has(page.id) ||
+      typeof page.title !== 'string' ||
+      typeof page.scriptUrl !== 'string'
+    ) {
+      continue;
+    }
+    PAGES[page.id] = { title: page.title, subtitle: page.subtitle ?? '' };
+    plupinPages.set(page.id, page);
+    if (document.getElementById(`page-${page.id}`) === null) {
+      const section = el('section', 'page plupin-page hidden');
+      section.id = `page-${page.id}`;
+      const inner = el('div', 'page-inner');
+      inner.appendChild(el('div', 'plupin-page-root'));
+      section.appendChild(inner);
+      const modelsPage = document.getElementById('page-models');
+      if (modelsPage !== null) modelsPage.before(section);
+      else document.querySelector('.page')?.parentElement?.appendChild(section);
+    }
+  }
+
+  const nav = document.querySelector('.sidebar-nav');
+  if (nav === null) return;
+  const sidebar = Array.isArray(data?.sidebar) ? data.sidebar : [];
+  const lastPlaced = new Map();
+  for (const entry of sidebar) {
+    if (
+      entry === null ||
+      typeof entry !== 'object' ||
+      typeof entry.pluginId !== 'string' ||
+      typeof entry.id !== 'string' ||
+      typeof entry.label !== 'string'
+    ) {
+      continue;
+    }
+    const pageId = typeof entry.page === 'string' ? entry.page : entry.id;
+    if (!plupinPages.has(pageId)) continue;
+    const key = `${entry.pluginId}:${entry.id}`;
+    if (Array.from(nav.querySelectorAll('[data-plupin-sidebar]')).some((item) => item.dataset.plupinSidebar === key)) {
+      continue;
+    }
+    const button = el('button', 'nav-item plupin-nav-item');
+    button.type = 'button';
+    button.dataset.page = pageId;
+    button.dataset.plupinSidebar = key;
+    if (typeof entry.iconUrl === 'string' && entry.iconUrl !== '') {
+      const icon = document.createElement('img');
+      icon.className = 'nav-icon';
+      icon.src = entry.iconUrl;
+      icon.alt = '';
+      icon.width = 18;
+      icon.height = 18;
+      button.appendChild(icon);
+    }
+    button.appendChild(el('span', '', entry.label));
+    const after = typeof entry.after === 'string' ? entry.after : '';
+    let reference = lastPlaced.get(after) ?? null;
+    if (reference === null && after !== '') {
+      reference =
+        Array.from(nav.querySelectorAll('[data-page]')).find(
+          (item) => item.dataset.page === after,
+        ) ?? null;
+    }
+    if (reference !== null && reference.parentElement === nav) reference.after(button);
+    else nav.appendChild(button);
+    lastPlaced.set(after, button);
+    button.addEventListener('click', () => showPage(pageId));
+  }
+}
+
+function ensurePlupinController(pageId) {
+  const ready = plupinPageControllers.get(pageId);
+  if (ready !== undefined) return Promise.resolve(ready);
+  const loading = plupinPageLoads.get(pageId);
+  if (loading !== undefined) return loading;
+  const page = plupinPages.get(pageId);
+  if (page === undefined) return Promise.resolve(null);
+  const promise = (async () => {
+    const root = document.querySelector(`#page-${pageId} .plupin-page-root`);
+    if (!(root instanceof HTMLElement)) throw new Error(`找不到页面容器 ${pageId}`);
+    const loaded = await import(page.scriptUrl);
+    const mount =
+      typeof loaded.mount === 'function'
+        ? loaded.mount
+        : typeof loaded.default === 'function'
+          ? loaded.default
+          : null;
+    if (mount === null) throw new Error('插件脚本必须导出 mount(context)');
+    const controller = await mount({
+      root,
+      pluginId: page.pluginId,
+      pageId,
+      api,
+      el,
+      renderMarkdown,
+      toast,
+      getWorkspaceId: () => state.workspaceId,
+    });
+    const value = controller ?? {};
+    plupinPageControllers.set(pageId, value);
+    return value;
+  })()
+    .catch((error) => {
+      console.error(`plupin page "${pageId}" could not mount`, error);
+      const root = document.querySelector(`#page-${pageId} .plupin-page-root`);
+      if (root instanceof HTMLElement) {
+        root.innerHTML = '';
+        root.appendChild(
+          el('p', 'topic-empty', `插件页面加载失败：${error instanceof Error ? error.message : String(error)}`),
+        );
+      }
+      return null;
+    })
+    .finally(() => plupinPageLoads.delete(pageId));
+  plupinPageLoads.set(pageId, promise);
+  return promise;
+}
+
+async function showPlupinPage(pageId) {
+  const controller = await ensurePlupinController(pageId);
+  if (controller === null || state.page !== pageId) return;
+  if (typeof controller.refresh !== 'function') return;
+  try {
+    await controller.refresh();
+  } catch (error) {
+    console.error(`plupin page "${pageId}" refresh failed`, error);
+    toast(error instanceof Error ? error.message : String(error), 'error');
+  }
 }
 
 function renderHeader() {
@@ -1162,85 +1329,6 @@ function hhmm(iso) {
   if (Number.isNaN(date.getTime())) return '';
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
-/* ---------------- notifications ---------------- */
-
-const NOTICE_SOURCE_LABELS = {
-  heartbeat: '心跳',
-  scheduled: '定时项目',
-  chat: '对话',
-  other: '其他',
-};
-
-function formatNoticeTime(iso) {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleString('zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-async function loadNotifications() {
-  const list = $('#notice-list');
-  if (list === null) return;
-  if (!state.workspaceId) {
-    $('#notice-count').textContent = '0 条通知';
-    list.innerHTML = '';
-    list.appendChild(el('p', 'topic-empty', '先添加并选择工作区。'));
-    return;
-  }
-  let data;
-  try {
-    data = await api(`/api/notifications?workspace=${encodeURIComponent(state.workspaceId)}`);
-  } catch (error) {
-    toast(error.message, 'error');
-    return;
-  }
-  const notices = data?.notifications ?? [];
-  $('#notice-count').textContent = `${notices.length} 条通知`;
-  list.innerHTML = '';
-  if (notices.length === 0) {
-    list.appendChild(el('p', 'topic-empty', '还没有通知。会话或定时任务中的 send_notification 会显示在这里。'));
-    return;
-  }
-  for (const notice of notices) list.appendChild(renderNotice(notice));
-}
-
-function renderNotice(notice) {
-  const card = el('article', 'notice-card');
-  const head = el('div', 'notice-head');
-  head.appendChild(
-    el(
-      'span',
-      `notice-source notice-source-${notice.source}`,
-      NOTICE_SOURCE_LABELS[notice.source] ?? '通知',
-    ),
-  );
-  head.appendChild(el('span', 'notice-time', formatNoticeTime(notice.createdAt)));
-  const remove = el('button', 'text-button danger notice-remove', '删除');
-  remove.type = 'button';
-  remove.addEventListener('click', async () => {
-    try {
-      await api(
-        `/api/notifications/${encodeURIComponent(notice.id)}?workspace=${encodeURIComponent(state.workspaceId)}`,
-        { method: 'DELETE' },
-      );
-      await loadNotifications();
-    } catch (error) {
-      toast(error.message, 'error');
-    }
-  });
-  head.appendChild(remove);
-  card.appendChild(head);
-  if (notice.title) card.appendChild(el('h2', 'notice-title', notice.title));
-  const body = el('div', 'assistant-message notice-body');
-  body.innerHTML = renderMarkdown(notice.content);
-  card.appendChild(body);
-  return card;
-}
-
 /* ---------------- messages ---------------- */
 
 function topicDivider(name) {
@@ -1291,6 +1379,17 @@ function noticeInputBlock(notice, category = noticeCategory(notice)) {
   return details;
 }
 
+function formatShortDateTime(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 function compactionCard(view) {
   const details = el('details', 'compaction-card');
   const summary = el('summary', 'compaction-summary');
@@ -1299,7 +1398,7 @@ function compactionCard(view) {
     el(
       'span',
       'compaction-meta',
-      `${view.compactedMessageCount ?? 0} 条历史消息${view.compactedAt ? ` · ${formatNoticeTime(view.compactedAt)}` : ''}`,
+    `${view.compactedMessageCount ?? 0} 条历史消息${view.compactedAt ? ` · ${formatShortDateTime(view.compactedAt)}` : ''}`,
     ),
   );
   details.appendChild(summary);
@@ -2431,14 +2530,24 @@ async function addTask() {
   }
 }
 
-/* ---------------- skills ---------------- */
+/* ---------------- skills & plupins ---------------- */
 
-function openSkills() {
-  showPage('skills');
+async function loadSkillsTab(tab) {
+  state.skillsTab = tab === 'plupins' ? 'plupins' : 'skills';
+  const isPlupins = state.skillsTab === 'plupins';
+  $('#skills-tab-skills').classList.toggle('active', !isPlupins);
+  $('#skills-tab-plupins').classList.toggle('active', isPlupins);
+  $('#skills-tab-skills').setAttribute('aria-selected', String(!isPlupins));
+  $('#skills-tab-plupins').setAttribute('aria-selected', String(isPlupins));
+  $('#skills-pane-skills').classList.toggle('hidden', isPlupins);
+  $('#skills-pane-plupins').classList.toggle('hidden', !isPlupins);
+  if (isPlupins) await loadPlupins();
+  else await loadSkills();
 }
 
 async function loadSkills() {
   const data = await api('/api/skills');
+  if (data?.root) $('#skills-root').textContent = data.root;
   const list = $('#skills-list');
   const detail = $('#skill-detail');
   list.innerHTML = '';
@@ -2495,26 +2604,9 @@ async function loadSkills() {
 function skillListItem(skill) {
   const item = el('div', 'list-item');
   const grow = el('div', 'grow');
-  const name = el('div', 'list-name', skill.name);
-  if (skill.hasDo === true) name.appendChild(el('span', 'badge do', 'Do'));
-  grow.appendChild(name);
+  grow.appendChild(el('div', 'list-name', skill.name));
   grow.appendChild(el('div', 'list-sub', skill.description));
   item.appendChild(grow);
-  if (skill.hasSettings === true) {
-    const button = el('button', 'skill-settings-button');
-    button.type = 'button';
-    button.title = `设置 ${skill.name}`;
-    button.setAttribute('aria-label', `设置 ${skill.name}`);
-    const icon = document.createElement('img');
-    icon.src = '/icons/setting.svg';
-    icon.alt = '';
-    button.appendChild(icon);
-    button.addEventListener('click', (event) => {
-      event.stopPropagation();
-      void openSkillSettings(skill);
-    });
-    item.appendChild(button);
-  }
   item.style.cursor = 'pointer';
   item.addEventListener('click', async () => {
     const loaded = await api(`/api/skills/${encodeURIComponent(skill.id)}`);
@@ -2524,27 +2616,74 @@ function skillListItem(skill) {
   return item;
 }
 
-let skillSettingsSkill = null;
+async function loadPlupins() {
+  const data = await api('/api/plupins');
+  if (data?.root) $('#plupins-root').textContent = data.root;
+  const list = $('#plupins-list');
+  list.innerHTML = '';
+  const plupins = data?.plupins ?? [];
+  if (plupins.length === 0) {
+    list.appendChild(
+      el('p', 'topic-empty', `还没有插件。把插件目录放进 ${data?.root ?? '~/.kolorcore/plupins'}，每个目录包含 plupin.mjs。`),
+    );
+    return;
+  }
+  for (const plupin of plupins) list.appendChild(plupinListItem(plupin));
+}
 
-async function openSkillSettings(skill) {
+function plupinListItem(plupin) {
+  const item = el('div', 'list-item');
+  const grow = el('div', 'grow');
+  const name = el('div', 'list-name', plupin.name);
+  if (plupin.source === 'builtin') name.appendChild(el('span', 'badge', '内置'));
+  grow.appendChild(name);
+  if (plupin.description) grow.appendChild(el('div', 'list-sub', plupin.description));
+  const commands = plupin.commandNames ?? [];
+  const tools = plupin.toolNames ?? [];
+  const details = [];
+  if (commands.length > 0) details.push(`命令：${commands.join('、')}`);
+  if (tools.length > 0) details.push(`工具：${tools.join('、')}`);
+  if (details.length > 0) grow.appendChild(el('div', 'list-sub', details.join(' · ')));
+  item.appendChild(grow);
+  if (plupin.hasSettings === true) {
+    const button = el('button', 'plupin-settings-button');
+    button.type = 'button';
+    button.title = `设置 ${plupin.name}`;
+    button.setAttribute('aria-label', `设置 ${plupin.name}`);
+    const icon = document.createElement('img');
+    icon.src = '/icons/setting.svg';
+    icon.alt = '';
+    button.appendChild(icon);
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      void openPlupinSettings(plupin);
+    });
+    item.appendChild(button);
+  }
+  return item;
+}
+
+let plupinSettingsItem = null;
+
+async function openPlupinSettings(plupin) {
   try {
-    const data = await api(`/api/skills/${encodeURIComponent(skill.id)}/settings`);
-    skillSettingsSkill = skill;
-    renderSkillSettings(skill, data?.settings ?? {});
-    $('#skill-settings-modal').classList.remove('hidden');
+    const data = await api(`/api/plupins/${encodeURIComponent(plupin.id)}/settings`);
+    plupinSettingsItem = plupin;
+    renderPlupinSettings(plupin, data?.settings ?? {});
+    $('#plupin-settings-modal').classList.remove('hidden');
   } catch (error) {
     toast(error.message, 'error');
   }
 }
 
-function closeSkillSettings() {
-  $('#skill-settings-modal').classList.add('hidden');
-  skillSettingsSkill = null;
+function closePlupinSettings() {
+  $('#plupin-settings-modal').classList.add('hidden');
+  plupinSettingsItem = null;
 }
 
-function renderSkillSettings(skill, settings) {
-  $('#skill-settings-title').textContent = settings.title ?? skill.name;
-  const body = $('#skill-settings-body');
+function renderPlupinSettings(plupin, settings) {
+  $('#plupin-settings-title').textContent = settings.title ?? plupin.name;
+  const body = $('#plupin-settings-body');
   body.innerHTML = '';
   if (settings.description) body.appendChild(el('p', '', settings.description));
   if (settings.text) {
@@ -2554,9 +2693,9 @@ function renderSkillSettings(skill, settings) {
   }
   const images = settings.images ?? [];
   if (images.length > 0) {
-    const grid = el('div', 'skill-settings-images');
+    const grid = el('div', 'plupin-settings-images');
     for (const image of images) {
-      const figure = el('figure', 'skill-settings-image');
+      const figure = el('figure', 'plupin-settings-image');
       const img = document.createElement('img');
       img.src = image.url;
       img.alt = image.label ?? '';
@@ -2571,7 +2710,7 @@ function renderSkillSettings(skill, settings) {
   }
   const links = settings.links ?? [];
   if (links.length > 0) {
-    const row = el('div', 'skill-settings-links');
+    const row = el('div', 'plupin-settings-links');
     for (const link of links) {
       const a = document.createElement('a');
       a.href = link.url;
@@ -2585,13 +2724,13 @@ function renderSkillSettings(skill, settings) {
   }
   const actions = settings.actions ?? [];
   if (actions.length > 0) {
-    const row = el('div', 'skill-settings-actions');
+    const row = el('div', 'plupin-settings-actions');
     for (const action of actions) {
       const button = el('button', action.danger === true ? 'danger' : '', action.label);
       button.type = 'button';
       button.addEventListener('click', () => {
         if (action.confirm === true && !window.confirm(`${action.label}？`)) return;
-        void runSkillSettingsAction(skill, action, button);
+        void runPlupinSettingsAction(plupin, action, button);
       });
       row.appendChild(button);
     }
@@ -2599,14 +2738,14 @@ function renderSkillSettings(skill, settings) {
   }
 }
 
-async function runSkillSettingsAction(skill, action, button) {
+async function runPlupinSettingsAction(plupin, action, button) {
   button.disabled = true;
   try {
     const data = await api(
-      `/api/skills/${encodeURIComponent(skill.id)}/settings/${encodeURIComponent(action.id)}`,
+      `/api/plupins/${encodeURIComponent(plupin.id)}/settings/${encodeURIComponent(action.id)}`,
       { method: 'POST' },
     );
-    renderSkillSettings(skill, data?.settings ?? {});
+    renderPlupinSettings(plupin, data?.settings ?? {});
     toast('操作完成');
   } catch (error) {
     toast(error.message, 'error');
@@ -2614,7 +2753,6 @@ async function runSkillSettingsAction(skill, action, button) {
     button.disabled = false;
   }
 }
-
 /* ---------------- models & providers ---------------- */
 
 const MODEL_KIND_LABELS = {
@@ -3032,12 +3170,12 @@ function wire() {
       closeDrawers();
       closeSettingsMenu();
       hideCommandMenu();
-      closeSkillSettings();
+      closePlupinSettings();
     }
   });
-  $('#skill-settings-close').addEventListener('click', closeSkillSettings);
-  $('#skill-settings-modal').addEventListener('click', (event) => {
-    if (event.target === $('#skill-settings-modal')) closeSkillSettings();
+  $('#plupin-settings-close').addEventListener('click', closePlupinSettings);
+  $('#plupin-settings-modal').addEventListener('click', (event) => {
+    if (event.target === $('#plupin-settings-modal')) closePlupinSettings();
   });
   const desktop = window.matchMedia('(min-width: 901px)');
   desktop.addEventListener('change', (event) => {
@@ -3061,15 +3199,10 @@ function wire() {
   });
 
   for (const item of document.querySelectorAll('.sidebar-nav [data-page], #settings-menu [data-page]')) {
-    item.addEventListener('click', () => {
-      const page = item.dataset.page;
-      if (page === 'skills' && state.page === 'skills') {
-        void loadSkills();
-        return;
-      }
-      showPage(page);
-    });
+    item.addEventListener('click', () => showPage(item.dataset.page));
   }
+  $('#skills-tab-skills').addEventListener('click', () => loadSkillsTab('skills'));
+  $('#skills-tab-plupins').addEventListener('click', () => loadSkillsTab('plupins'));
   $('#settings-toggle').addEventListener('click', (event) => {
     event.stopPropagation();
     toggleSettingsMenu();
@@ -3098,20 +3231,7 @@ function wire() {
     if (await createWorkspace(chosen)) closeFolderPicker();
   });
   $('#new-chat').addEventListener('click', () => void newChat());
-  $('#notice-refresh').addEventListener('click', () => void loadNotifications());
   $('#schedule-refresh').addEventListener('click', () => void loadTriggerSchedules());
-  $('#notice-clear').addEventListener('click', async () => {
-    if (!window.confirm('清空所有通知？')) return;
-    try {
-      await api(`/api/notifications?workspace=${encodeURIComponent(state.workspaceId ?? '')}`, {
-        method: 'DELETE',
-      });
-      await loadNotifications();
-      toast('通知已清空');
-    } catch (error) {
-      toast(error.message, 'error');
-    }
-  });
   window.addEventListener('hashchange', () => showPage(pageFromHash(), false));
   $('#provider-protocol').addEventListener('change', () => updateProviderForm());
   $('#provider-vendor').addEventListener('change', () => {
@@ -3429,6 +3549,7 @@ addPluginStyle(pluginBaseStyle);
 
 async function init() {
   wire();
+  await loadPlupinUi();
   await loadProviders();
   await loadWorkspaces();
   await loadConversation();

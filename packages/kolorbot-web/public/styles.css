@@ -1110,6 +1110,11 @@ button:focus-visible {
   flex: none;
 }
 
+.skills-tabs { display: flex; gap: 6px; margin: 0 0 18px; border-bottom: 1px solid #e5e7eb; }
+.skills-tab { appearance: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 9px 12px; background: transparent; color: #64748b; font: inherit; font-size: 14px; cursor: pointer; }
+.skills-tab:hover { color: #0f172a; }
+.skills-tab.active { color: #4338ca; border-bottom-color: #6366f1; font-weight: 600; }
+
 .skill-group-head {
   display: flex;
   align-items: center;
@@ -1146,7 +1151,7 @@ button:focus-visible {
   overflow-wrap: anywhere;
 }
 
-.skill-settings-button {
+.plupin-settings-button {
   margin-left: 8px;
   padding: 4px;
   width: 26px;
@@ -1158,11 +1163,11 @@ button:focus-visible {
   flex: none;
 }
 
-.skill-settings-button:hover {
+.plupin-settings-button:hover {
   background: var(--bg-2);
 }
 
-.skill-settings-button img {
+.plupin-settings-button img {
   display: block;
   width: 16px;
   height: 16px;
@@ -1218,32 +1223,32 @@ button:focus-visible {
   background: var(--bg-2);
 }
 
-.skill-settings-body p {
+.plupin-settings-body p {
   margin: 0 0 12px;
   color: var(--muted);
   font-size: 13px;
 }
 
-.skill-settings-body pre {
+.plupin-settings-body pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.skill-settings-images {
+.plupin-settings-images {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
   gap: 10px;
   margin: 12px 0;
 }
 
-.skill-settings-image {
+.plupin-settings-image {
   margin: 0;
   padding: 6px;
   border-radius: 9px;
   background: var(--bg-2);
 }
 
-.skill-settings-image img {
+.plupin-settings-image img {
   display: block;
   width: 100%;
   height: 120px;
@@ -1252,23 +1257,23 @@ button:focus-visible {
   background: #fff;
 }
 
-.skill-settings-image figcaption {
+.plupin-settings-image figcaption {
   margin-top: 5px;
   color: var(--faint);
   font-size: 10px;
   overflow-wrap: anywhere;
 }
 
-.skill-settings-links,
-.skill-settings-actions {
+.plupin-settings-links,
+.plupin-settings-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 14px;
 }
 
-.skill-settings-links a,
-.skill-settings-actions button {
+.plupin-settings-links a,
+.plupin-settings-actions button {
   display: inline-flex;
   align-items: center;
   padding: 7px 12px;
@@ -1281,13 +1286,13 @@ button:focus-visible {
   cursor: pointer;
 }
 
-.skill-settings-links a.primary {
+.plupin-settings-links a.primary {
   border-color: transparent;
   background: var(--accent);
   color: #fff;
 }
 
-.skill-settings-actions button.danger {
+.plupin-settings-actions button.danger {
   border-color: transparent;
   background: var(--danger-soft);
   color: var(--danger);
@@ -1342,13 +1347,6 @@ button:focus-visible {
   vertical-align: 1px;
 }
 
-
-.badge.do {
-  background: var(--accent-soft);
-  color: #4a3ad0;
-  font-family: var(--mono);
-  letter-spacing: 0.02em;
-}
 
 .provider-models {
   display: flex;
@@ -1881,23 +1879,11 @@ button:focus-visible {
 .sidebar-nav .agent-card:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; }
 .sidebar-nav .agent-card.active { background: #eef2ff; }
 .sidebar-nav .agent-card.active .agent-name { color: #4338ca; font-weight: 600; }
-/* Notifications page */
-#page-notifications { overflow-y: auto; overscroll-behavior: contain; }
+/* Shared toolbar used by schedule and plugin pages. */
 .notice-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
 .notice-count { color: #64748b; font-size: 12px; }
 .notice-actions { display: flex; gap: 14px; }
-.notice-list { display: flex; flex-direction: column; gap: 12px; }
-.notice-card { padding: 16px 18px; border: 1px solid #e5e7eb; border-radius: 14px; background: #fff; }
-.notice-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-.notice-source { border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 600; background: #f1f5f9; color: #475569; }
-.notice-source-heartbeat { background: #eef2ff; color: #4338ca; }
-.notice-source-scheduled { background: #f5f3ff; color: #7c3aed; }
-.notice-source-chat { background: #ecfdf5; color: #047857; }
-.notice-time { margin-left: auto; color: #94a3b8; font-size: 11px; }
-.notice-title { margin: 0 0 8px; color: #0f172a; font-size: 15px; }
-.notice-body { color: #1e293b; }
-.notice-body > :last-child { margin-bottom: 0; }
-.notice-remove { margin-left: 10px; align-self: flex-start; }
+.page.plupin-page { overflow-y: auto; overscroll-behavior: contain; }
 /* System notice messages */
 .ai-notice-input { max-width: 680px; border: 1px solid #e5e7eb; border-radius: 10px; background: #f8fafc; color: #475569; }
 .ai-notice-summary { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; list-style: none; }

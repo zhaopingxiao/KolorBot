@@ -1,6 +1,6 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 /**
- * BrowserUse do skill: a real (headless) browser the agent can drive,
+ * BrowserUse plupin: a real (headless) browser the agent can drive,
  * with a live picture served on a local URL.
  *
  * Tools:
@@ -16,7 +16,7 @@
  * Live view: http://127.0.0.1:<BROWSERUSE_VIEW_PORT|9223>/ streams the browser
  * screen as MJPEG, so a human can watch what the agent is doing.
  *
- * The module is loaded by the KolorCore do-skill registry. The only
+ * The module is loaded by the KolorCore plupin registry. The only
  * dependency is playwright-core; it drives the system Edge (channel 'msedge'),
  * so no browser download is needed. WebMCP calls use Chrome DevTools Protocol
  * commands `Page.listWebMCPTools` / `Page.invokeWebMCPTool` and require
@@ -28,8 +28,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
-const SKILL_DIR = dirname(fileURLToPath(import.meta.url));
-const SHOTS_DIR = join(SKILL_DIR, 'shots');
+const PLUPIN_DIR = dirname(fileURLToPath(import.meta.url));
+const SHOTS_DIR = join(PLUPIN_DIR, 'shots');
 mkdirSync(SHOTS_DIR, { recursive: true });
 
 const HEADLESS = (process.env.BROWSERUSE_HEADLESS || 'true').trim().toLowerCase() !== 'false';
@@ -564,7 +564,7 @@ async function evaluateJs(args) {
   return appendAutoSnapshot(`Result:\n${clip(rendered, EVAL_RESULT_CHARS)}`);
 }
 
-/** Save the latest frame under the skill directory and return its file + URL. */
+/** Save the latest frame under the plupin directory and return its file + URL. */
 function saveFrame(prefix = 'snapshot') {
   const name = `${prefix}-${Date.now()}.jpeg`;
   const file = join(SHOTS_DIR, name);

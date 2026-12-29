@@ -11,7 +11,7 @@ KolorCore 的智能体主循环：不依赖宿主框架的 Node.js 运行时，�
 - **完整事件流**：`turn/start`、`step/start`、`text/delta`、`reasoning/delta`、`assistant/message`、`tool/call`、`tool/result`、`tool/skipped`、`step/end`、`turn/end`、`agent/error`、`mcp/connected`、`mcp/error`。
 - **上下文校验**：`validateAgentContext`；会话只在内存中。工作区/会话持久化、手动 `/compact` 压缩与摘要由 `kolocore-web` 负责。
 
-完整项目文档见根 [README.md](../../README.md) 与 [HANDOFF.md](../../HANDOFF.md)。
+完整项目文档见根 [README.md](../../README.md) 与 [docs/CODER.md](../../docs/CODER.md)。
 
 ## 安装 / 测试
 

@@ -1,13 +1,31 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { createKolorCoreServer, type KolorCoreServer } from '../src/core-server.js';
+import { fileURLToPath } from 'node:url';
+import { createKolorCoreServer, type KolorCoreOptions, type KolorCoreServer } from '../src/core-server.js';
 import { ScheduleStore } from '../src/schedule-store.js';
 import { workspaceDbPath } from '../src/workspace-store.js';
 import { finish, readSse, startMockModelServer, textDelta, toolCall } from './helpers/mock-model.js';
+
+const BUILTIN_PLUPINS_CANDIDATES = [
+  fileURLToPath(new URL('../../../../inner/plupins/', import.meta.url)),
+  fileURLToPath(new URL('../../../inner/plupins/', import.meta.url)),
+];
+const BUILTIN_PLUPINS_DIR =
+  BUILTIN_PLUPINS_CANDIDATES.find((path) => existsSync(path)) ?? BUILTIN_PLUPINS_CANDIDATES[0]!;
+const UNSAFE_FETCH_PORTS = [6000, 6566, 6665, 6666, 6667, 6668, 6669, 6697, 10080];
+
+/** fetch() rejects a few browser-unsafe ports; ask the OS for another one. */
+async function createTestCore(options: KolorCoreOptions): Promise<KolorCoreServer> {
+  for (;;) {
+    const app = await createKolorCoreServer(options);
+    if (!UNSAFE_FETCH_PORTS.includes(app.port)) return app;
+    await app.close();
+  }
+}
 
 async function startCoreModel() {
   const model = await startMockModelServer((context) => {
@@ -88,22 +106,17 @@ async function makeCore(
   // A legacy persona file must have no effect in KolorCore.
   mkdirSync(join(home, 'agent'), { recursive: true });
   writeFileSync(join(home, 'agent', 'AI.md'), 'PERSONA_SENTINEL', 'utf8');
-  let app: KolorCoreServer;
-  for (;;) {
-    app = await createKolorCoreServer({
-      home,
-      builtinSkillsDir: join(home, 'builtin-skills'),
-      port: 0,
-      host: '127.0.0.1',
-      apiUrl: modelUrl,
-      apiModelName: 'core-model',
-      apiKey: 'sk-test',
-      ...extra,
-    });
-    // fetch() rejects a few browser-unsafe ports; ask the OS for another one.
-    if (![6000, 6566, 6665, 6666, 6667, 6668, 6669, 6697, 10080].includes(app.port)) break;
-    await app.close();
-  }
+  const app = await createTestCore({
+    home,
+    builtinSkillsDir: join(home, 'builtin-skills'),
+    builtinPlupinsDir: join(home, 'builtin-plupins'),
+    port: 0,
+    host: '127.0.0.1',
+    apiUrl: modelUrl,
+    apiModelName: 'core-model',
+    apiKey: 'sk-test',
+    ...extra,
+  });
   const cleanup = async (): Promise<void> => {
     await app.close();
     rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
@@ -219,7 +232,6 @@ test('KolorCore branding is served and removed features have no routes', async (
   const sidebarOrder = [
     'id="workspace-delete"',
     'data-page="schedule"',
-    'data-page="notifications"',
     'id="new-chat"',
     'id="chat-list"',
     'id="settings-area"',
@@ -227,12 +239,17 @@ test('KolorCore branding is served and removed features have no routes', async (
   const positions = sidebarOrder.map((token) => page.indexOf(token));
   assert.ok(positions.every((position) => position >= 0), 'all sidebar controls exist');
   assert.deepEqual([...positions].sort((a, b) => a - b), positions, 'sidebar controls follow the requested order');
+  assert.equal(page.includes('data-page="notifications"'), false);
+  assert.equal(page.includes('id="page-notifications"'), false);
   const settingsStart = page.indexOf('id="settings-area"');
   const settingsEnd = page.indexOf('</aside>', settingsStart);
   const settingsMarkup = page.slice(settingsStart, settingsEnd);
   assert.match(settingsMarkup, /id="settings-toggle"/);
   assert.match(settingsMarkup, /data-page="skills"/);
   assert.match(settingsMarkup, /data-page="models"/);
+  assert.match(settingsMarkup, />技能与插件</);
+  assert.match(page, /id="skills-tab-skills"[^>]*>技能</);
+  assert.match(page, /id="skills-tab-plupins"[^>]*>插件</);
   assert.doesNotMatch(page, /wake|good_morning/);
 
   for (const path of ['/api/agent', '/api/memory', '/api/tasks']) {
@@ -310,7 +327,7 @@ test('workspaces are explicit, chats live in <workspace>/.kolorcore/chats.db, an
   const names = tools.map((tool) => tool.function.name);
   assert.ok(names.includes('write_file'));
   assert.ok(names.includes('schedule_create'));
-  assert.ok(names.includes('send_notification'));
+  assert.equal(names.includes('send_notification'), false, 'notifications come from a builtin plupin');
   assert.equal(names.includes('search-do'), false);
   assert.equal(names.includes('read-round'), false);
 
@@ -368,6 +385,86 @@ test('legacy .kolorbot workspace data migrates to .kolorcore on first open', asy
   assert.equal(workspaceDbPath(workspace).endsWith(join('.kolorcore', 'chats.db')), true);
 });
 
+test('skills and plupins have separate roots, tools, settings and legacy do is ignored', async (t) => {
+  const model = await startCoreModel();
+  t.after(() => model.close());
+  const plupinRoot = mkdtempSync(join(tmpdir(), 'kolocore-plupin-fixture-'));
+  t.after(() => rmSync(plupinRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+  const plupinDir = join(plupinRoot, 'echo-plupin');
+  mkdirSync(plupinDir, { recursive: true });
+  writeFileSync(
+    join(plupinDir, 'plupin.mjs'),
+    [
+      "export const name = 'Echo Plupin';",
+      "export const description = '独立的测试插件';",
+      'export function activate(api) {',
+      "  api.command('echo', (args) => `echo:${args.text}`, { description: 'Echo text' });",
+      "  api.settings({ load: () => ({ title: 'Echo 插件设置', text: 'old skill settings are gone' }), actions: { clear: () => ({ title: '已清理' }) } });",
+      '}',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  const { app, home, workspace } = await makeCore(t, model.url, { builtinPlupinsDir: plupinRoot });
+  const legacySkill = join(home, 'agent', 'skills', 'legacy-skill');
+  mkdirSync(legacySkill, { recursive: true });
+  writeFileSync(
+    join(legacySkill, 'SKILL.md'),
+    '---\nname: Legacy Skill\ndescription: skill with old do file\n---\n\nOld skill.\n',
+    'utf8',
+  );
+  writeFileSync(
+    join(legacySkill, 'do.mjs'),
+    "export function activate(api) { api.command('secret', () => 'must not load'); }\n",
+    'utf8',
+  );
+
+  const skills = await callJson(app, '/api/skills');
+  assert.equal(skills.status, 200);
+  const legacy = skills.data.skills.find((skill: { id: string }) => skill.id === 'legacy-skill');
+  assert.ok(legacy);
+  assert.equal('hasDo' in legacy, false);
+  assert.equal('doCommands' in legacy, false);
+  assert.equal('hasSettings' in legacy, false);
+  assert.equal((await callJson(app, '/api/skills/legacy-skill')).data.skill.hasDo, undefined);
+  assert.equal((await callJson(app, '/api/skills/legacy-skill/settings')).status, 404);
+  assert.equal((await callJson(app, '/api/skill-assets/legacy-skill/do.mjs')).status, 404);
+
+  const plupins = await callJson(app, '/api/plupins');
+  assert.equal(plupins.status, 200);
+  assert.equal(plupins.data.root, join(home, 'plupins'));
+  assert.equal(plupins.data.builtinRoot, plupinRoot);
+  assert.deepEqual(plupins.data.plupins, [
+    {
+      id: 'echo-plupin',
+      name: 'Echo Plupin',
+      description: '独立的测试插件',
+      source: 'builtin',
+      commandNames: ['echo'],
+      toolNames: [],
+      hasSettings: true,
+    },
+  ]);
+  assert.equal(
+    (await callJson(app, '/api/plupins/echo-plupin/settings')).data.settings.title,
+    'Echo 插件设置',
+  );
+  assert.equal(
+    (await callJson(app, '/api/plupins/echo-plupin/settings/clear', { method: 'POST' })).data
+      .settings.title,
+    '已清理',
+  );
+
+  const ws = await addWorkspace(app, workspace);
+  const chat = await createChat(app, ws);
+  await sendChat(app, ws, chat, '看看有哪些工具');
+  const toolNames = (model.calls[0]?.tools ?? []).map((tool) => tool.function.name);
+  assert.ok(toolNames.includes('echo-plupin_plupin'));
+  assert.equal(toolNames.includes('legacy-skill_do'), false, 'old embedded do.mjs is ignored');
+  const firstContext = JSON.stringify(model.calls[0]?.messages ?? []);
+  assert.match(firstContext, /legacy-skill/);
+});
+
 test('one chat owns its schedules, and a due task notice is delivered back to that chat', async (t) => {
   const model = await startCoreModel();
   t.after(() => model.close());
@@ -419,20 +516,98 @@ test('one chat owns its schedules, and a due task notice is delivered back to th
   }, 4000, 'task notice in its owning chat');
   assert.equal((await conversation(app, ws, chatTwo)).messages.length, 0);
 
-  await sendChat(app, ws, chatOne, 'SEND_NOTICE 发个通知');
-  await waitFor(async () => {
-    const data = (await callJson(app, `/api/notifications?workspace=${ws}`)).data;
-    return data.notifications.some((notice: { title?: string }) => notice.title === '来自会话');
-  }, 3000, 'notification tool');
-  const notices = (await callJson(app, `/api/notifications?workspace=${ws}`)).data.notifications as Array<{
-    title?: string;
-    chatId?: string;
-  }>;
-  assert.equal(notices.find((notice) => notice.title === '来自会话')?.chatId, chatOne);
-
   // Deleting the owning chat also removes its schedules.
   assert.equal((await callJson(app, `/api/workspaces/${ws}/chats/${chatOne}`, { method: 'DELETE' })).status, 200);
   assert.equal((await callJson(app, `/api/schedules?workspace=${ws}&include_completed=1`)).data.tasks.some((entry: { chatId?: string }) => entry.chatId === chatOne), false);
+});
+
+test('builtin notifications plupin adds its sidebar page, routes and send_notification tool', async (t) => {
+  const model = await startCoreModel();
+  t.after(() => model.close());
+  const plupinRoot = mkdtempSync(join(tmpdir(), 'kolocore-notifications-plupin-'));
+  t.after(() => rmSync(plupinRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+  cpSync(
+    join(BUILTIN_PLUPINS_DIR, 'notifications'),
+    join(plupinRoot, 'notifications'),
+    { recursive: true },
+  );
+  const { app, workspace } = await makeCore(t, model.url, {
+    builtinPlupinsDir: plupinRoot,
+  });
+
+  const manifest = await callJson(app, '/api/plupin-ui');
+  assert.equal(manifest.status, 200);
+  const page = manifest.data.pages.find((entry: { id: string }) => entry.id === 'notifications');
+  assert.ok(page);
+  assert.equal(page.pluginId, 'notifications');
+  assert.equal(page.title, '通知');
+  assert.equal(page.scriptUrl, '/plupin-ui/notifications/client.js');
+  const sidebar = manifest.data.sidebar.find(
+    (entry: { id: string; pluginId: string }) =>
+      entry.id === 'notifications' && entry.pluginId === 'notifications',
+  );
+  assert.ok(sidebar);
+  assert.equal(sidebar.label, '通知');
+  assert.equal(sidebar.after, 'schedule');
+  assert.equal(sidebar.page, 'notifications');
+  assert.equal(sidebar.iconUrl, '/plupin-ui/notifications/notice.svg');
+
+  const client = await fetch(`${app.url}${page.scriptUrl}`);
+  assert.equal(client.status, 200);
+  assert.match(await client.text(), /export function mount/);
+  assert.equal((await fetch(`${app.url}/plupin-ui/notifications/style.css`)).status, 200);
+  assert.equal((await fetch(`${app.url}/plupin-ui/notifications/notice.svg`)).status, 200);
+  assert.equal((await callJson(app, `/api/notifications?workspace=test`)).status, 404);
+  const html = await (await fetch(`${app.url}/`)).text();
+  assert.equal(html.includes('id="page-notifications"'), false);
+  assert.equal(html.includes('data-page="notifications"'), false);
+
+  const ws = await addWorkspace(app, workspace);
+  const chatId = await createChat(app, ws);
+  await sendChat(app, ws, chatId, 'SEND_NOTICE 发个通知');
+  const toolNames = (model.calls[0]?.tools ?? []).map((tool) => tool.function.name);
+  assert.ok(toolNames.includes('send_notification'));
+
+  const listUrl = `/api/plupin-app/notifications/notifications?workspace=${ws}`;
+  await waitFor(async () => {
+    const data = (await callJson(app, listUrl)).data;
+    return (data.notifications ?? []).some(
+      (notice: { title?: string }) => notice.title === '来自会话',
+    );
+  }, 3000, 'notification tool');
+  const notices = (await callJson(app, listUrl)).data.notifications as Array<{
+    id: string;
+    title?: string;
+    chatId?: string;
+    source?: string;
+  }>;
+  const notice = notices.find((entry) => entry.title === '来自会话');
+  assert.ok(notice);
+  assert.equal(notice.chatId, chatId);
+  assert.equal(notice.source, 'chat');
+  assert.equal(
+    existsSync(join(workspace, '.kolorcore', 'plupins', 'notifications', 'notifications.json')),
+    true,
+  );
+
+  const deleted = await callJson(
+    app,
+    `/api/plupin-app/notifications/notifications/${encodeURIComponent(notice.id)}?workspace=${ws}`,
+    { method: 'DELETE' },
+  );
+  assert.equal(deleted.status, 200);
+  assert.equal(deleted.data.deleted, true);
+  assert.equal((await callJson(app, listUrl)).data.notifications.length, 0);
+
+  await sendChat(app, ws, chatId, 'SEND_NOTICE 再发一条');
+  await waitFor(async () => (await callJson(app, listUrl)).data.notifications.length > 0, 3000, 'second notification');
+  const cleared = await callJson(
+    app,
+    `/api/plupin-app/notifications/notifications?workspace=${ws}`,
+    { method: 'DELETE' },
+  );
+  assert.equal(cleared.data.deleted, 1);
+  assert.equal((await callJson(app, listUrl)).data.notifications.length, 0);
 });
 
 test('/clear is gone and /compact replaces model context while retaining raw messages', async (t) => {
@@ -498,13 +673,14 @@ test('restarting never emits wake/good_morning notices and never runs a summary 
   const options = {
     home,
     builtinSkillsDir: join(home, 'builtin-skills'),
+    builtinPlupinsDir: join(home, 'builtin-plupins'),
     port: 0,
     host: '127.0.0.1',
     apiUrl: model.url,
     apiModelName: 'core-model',
     apiKey: 'sk-test',
   };
-  const app = await createKolorCoreServer(options);
+  const app = await createTestCore(options);
   let reopened: KolorCoreServer | undefined;
   t.after(async () => {
     await reopened?.close();
@@ -521,7 +697,7 @@ test('restarting never emits wake/good_morning notices and never runs a summary 
   assert.equal(before.some((entry) => /wake|good_morning/.test(JSON.stringify(entry))), false);
 
   await app.close();
-  reopened = await createKolorCoreServer(options);
+  reopened = await createTestCore(options);
   await new Promise((resolve) => setTimeout(resolve, 250));
   const after = (await conversation(reopened, ws, chatId)).messages;
   assert.equal(after.length, before.length, 'restart must not append a wake notice');

@@ -1,7 +1,7 @@
 {
   "name": "kolocore-web",
   "version": "0.4.0",
-  "description": "KolorCore Web: workspace-scoped chats stored in <workspace>/.kolorcore/chats.db, manual /compact, scheduled triggers, skills, notifications and model providers.",
+  "description": "KolorCore Web: workspace-scoped chats in <workspace>/.kolorcore/chats.db, manual /compact, scheduled triggers, skills, plupins, notifications and model providers.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/src/index.js",

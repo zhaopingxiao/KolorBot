@@ -13,6 +13,9 @@ import {
   viewAddress,
 } from './server.mjs';
 
+export const name = 'BrowserUse';
+export const description = '真实浏览器插件：打开网页、快照、点击、输入、执行 JS 与 WebMCP。';
+
 export function activate(api) {
   api.command('open', (args) => openUrl(args), { description: 'Open an http(s) or data URL' });
   api.command('snapshot', () => snapshotPage(), { description: 'Page text outline and screenshot' });
@@ -26,7 +29,7 @@ export function activate(api) {
   api.settings({
     load() {
       const images = listShotFiles().map((name) => ({
-        url: `/api/skill-assets/${encodeURIComponent(api.skillId)}/shots/${encodeURIComponent(name)}`,
+        url: `/api/plupin-assets/${encodeURIComponent(api.plupinId)}/shots/${encodeURIComponent(name)}`,
         label: name,
       }));
       return {

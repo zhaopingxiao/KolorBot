@@ -21,6 +21,9 @@ export interface CoreConfig {
   workspaceRegistryPath: string;
   userSkillsDir: string;
   builtinSkillsDir: string;
+  /** User-installed server plugins: `~/.kolorcore/plupins`. */
+  userPlupinsDir: string;
+  builtinPlupinsDir: string;
   apiUrl: string;
   apiModelName: string;
   apiKey: string;
@@ -32,6 +35,8 @@ export interface CoreConfigOverrides {
   home?: string;
   userSkillsDir?: string;
   builtinSkillsDir?: string;
+  userPlupinsDir?: string;
+  builtinPlupinsDir?: string;
   apiUrl?: string;
   apiModelName?: string;
   apiKey?: string;
@@ -61,6 +66,14 @@ export function resolveCoreConfig(
       overrides.builtinSkillsDir ??
       nonEmpty(env.KOLOR_BUILTIN_SKILLS_DIR) ??
       findBuiltinSkillsDir(),
+    userPlupinsDir:
+      overrides.userPlupinsDir ??
+      nonEmpty(env.KOLOR_PLUPINS_DIR) ??
+      join(home, 'plupins'),
+    builtinPlupinsDir:
+      overrides.builtinPlupinsDir ??
+      nonEmpty(env.KOLOR_BUILTIN_PLUPINS_DIR) ??
+      findBuiltinPlupinsDir(),
     apiUrl: overrides.apiUrl ?? nonEmpty(env.KOLOR_API_URL) ?? '',
     apiModelName: overrides.apiModelName ?? nonEmpty(env.KOLOR_API_MODEL) ?? '',
     apiKey:
@@ -71,10 +84,18 @@ export function resolveCoreConfig(
 }
 
 function findBuiltinSkillsDir(): string {
+  return findBuiltinDirectory('skills');
+}
+
+function findBuiltinPlupinsDir(): string {
+  return findBuiltinDirectory('plupins');
+}
+
+function findBuiltinDirectory(name: string): string {
   const candidates = [
-    new URL('../../../inner/skills/', import.meta.url),
-    new URL('../../../../inner/skills/', import.meta.url),
-    new URL('../../inner/skills/', import.meta.url),
+    new URL(`../../../inner/${name}/`, import.meta.url),
+    new URL(`../../../../inner/${name}/`, import.meta.url),
+    new URL(`../../inner/${name}/`, import.meta.url),
   ];
   for (const candidate of candidates) {
     const path = fileURLToPath(candidate).replace(/[\\/]+$/, '');

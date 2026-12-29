@@ -9,3 +9,4 @@ logs/
 .tmp-restart-test/
 .kolorcore/
 .kolorbot/
+/HANDOFF.md

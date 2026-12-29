@@ -3,7 +3,7 @@
   "version": "0.4.0",
   "private": true,
   "type": "module",
-  "description": "KolorCore - a local Node.js agent runtime and web UI with workspace-scoped chats, manual /compact, scheduled triggers, skills and notifications.",
+  "description": "KolorCore - a local Node.js agent runtime and web UI with workspace-scoped chats, manual /compact, scheduled triggers, skills, plupins and notifications.",
   "packageManager": "pnpm@10.33.0",
   "engines": {
     "node": ">=22.5"

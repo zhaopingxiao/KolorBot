@@ -4,6 +4,27 @@ export type { KolorCoreOptions, KolorCoreServer } from './core-server.js';
 export { resolveCoreConfig } from './core-config.js';
 export type { CoreConfig, CoreConfigOverrides } from './core-config.js';
 export { resolveKolorHome } from './home.js';
+export { Plupins } from './plupins.js';
+export type {
+  PlupinApi,
+  PlupinCommandOptions,
+  PlupinCommandResult,
+  PlupinLoadOptions,
+  PlupinHost,
+  PlupinPageEntry,
+  PlupinRouteContext,
+  PlupinRouteHandler,
+  PlupinRoot,
+  PlupinSettings,
+  PlupinSettingsView,
+  PlupinSidebarEntry,
+  PlupinSource,
+  PlupinSummary,
+  PlupinUi,
+  PlupinUiPage,
+  PlupinUiSidebar,
+  PlupinWorkspace,
+} from './plupins.js';
 export {
   WorkspaceRegistry,
   WorkspaceChatStore,
@@ -11,7 +32,6 @@ export {
 } from './workspace-store.js';
 export type {
   ChatInfo,
-  ChatNotification,
   StoredChatMessage,
   WorkspaceInfo,
 } from './workspace-store.js';
