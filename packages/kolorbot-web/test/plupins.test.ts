@@ -88,6 +88,9 @@ test('plupins register native tools, sidebar/pages and routes through the API', 
         id === 'ws1' ? { id: 'ws1', name: '工作区', path: 'C:/work' } : undefined,
       workspaceForChat: (chatId: string) =>
         chatId === 'chat1' ? { id: 'ws1', name: '工作区', path: 'C:/work' } : undefined,
+      workspaces: () => [{ id: 'ws1', name: '工作区', path: 'C:/work' }],
+      onEvent: () => () => {},
+      deliverNotice: async () => 'sent' as const,
     };
     const plupins = await Plupins.load({
       roots: [{ source: 'user', path: root }],

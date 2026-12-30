@@ -27,11 +27,57 @@ export interface PlupinWorkspace {
   path: string;
 }
 
+export type PlupinNoticeResult = 'sent' | 'busy' | 'error';
+
+export interface PlupinNoticeInput {
+  workspaceId: string;
+  chatId: string;
+  /** Notice name shown in the JSON notice; e.g. `task` for scheduled tasks. */
+  name: string;
+  about: string;
+  /** Whether an empty assistant reply should trigger an automatic `next_do`. */
+  autoNext?: boolean;
+}
+
+export type PlupinHostEvent =
+  | { type: 'workspace-added'; workspace: PlupinWorkspace }
+  | { type: 'workspace-renamed'; workspace: PlupinWorkspace }
+  | { type: 'workspace-removed'; workspace: PlupinWorkspace }
+  | { type: 'chat-deleted'; workspaceId: string; chatId: string };
+
 export interface PlupinHost {
   /** Resolve a workspace id (for URL `?workspace=` and plugin storage). */
   workspace(id: string): PlupinWorkspace | undefined;
   /** Resolve the workspace for a chat id (native tools receive it as context.agent.id). */
   workspaceForChat(chatId: string): PlupinWorkspace | undefined;
+  /** All currently registered workspaces. */
+  workspaces(): PlupinWorkspace[];
+  /**
+   * Subscribe to workspace/chat lifecycle events. Returns an unsubscribe
+   * function; handlers are invoked synchronously and exceptions are ignored.
+   */
+  onEvent(listener: (event: PlupinHostEvent) => void): () => void;
+  /**
+   * Start a normal agent turn in a chat with a system notice (the same path
+   * used by scheduled tasks and background notifications). Returns `busy`
+   * when the chat is already running/compacting, `error` for missing
+   * workspace/chat/model, otherwise `sent`.
+   */
+  deliverNotice(input: PlupinNoticeInput): Promise<PlupinNoticeResult>;
+}
+
+/** An HTTP error thrown by a plupin route via `api.httpError(status, message)`. */
+export class PlupinHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    if (!Number.isInteger(status) || status < 400 || status > 599) {
+      throw new RangeError('HTTP error status must be an integer between 400 and 599');
+    }
+    super(message);
+    this.name = 'PlupinHttpError';
+    this.status = status;
+  }
 }
 
 export interface PlupinSidebarEntry {
@@ -162,6 +208,8 @@ export interface PlupinApi {
   sidebar(entry: PlupinSidebarEntry): void;
   page(entry: PlupinPageEntry): void;
   route(method: string, path: string, handler: PlupinRouteHandler): void;
+  /** Create an Error for a route handler to throw, carrying an HTTP status. */
+  httpError(status: number, message: string): PlupinHttpError;
   readonly host: PlupinHost;
   onDispose(handler: () => void | Promise<void>): void;
 }
@@ -196,6 +244,9 @@ export class Plupins {
     const host: PlupinHost = options.host ?? {
       workspace: () => undefined,
       workspaceForChat: () => undefined,
+      workspaces: () => [],
+      onEvent: () => () => {},
+      deliverNotice: async () => 'error',
     };
     for (const root of options.roots) {
       for (const entry of listPlupinDirectories(root.path)) {
@@ -247,6 +298,7 @@ export class Plupins {
             sidebar: (entry) => addSidebar(record, entry),
             page: (entry) => addPage(record, entry),
             route: (method, path, handler) => addRoute(record, method, path, handler),
+            httpError: (status, message) => new PlupinHttpError(status, message),
             host,
             onDispose: (handler) => record.dispose.push(handler),
           };

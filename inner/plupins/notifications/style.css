@@ -1,4 +1,7 @@
 /* Notifications page — owned by the built-in notifications plupin. */
+.notice-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
+.notice-count { color: #64748b; font-size: 12px; }
+.notice-actions { display: flex; gap: 14px; }
 .notice-list { display: flex; flex-direction: column; gap: 12px; }
 .notice-card { padding: 16px 18px; border: 1px solid #e5e7eb; border-radius: 14px; background: #fff; }
 .notice-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }

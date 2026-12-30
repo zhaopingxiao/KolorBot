@@ -57,7 +57,7 @@ pnpm web -- --host 127.0.0.1 --port 3399
 - 工作区是你登记在 KolorCore 里的本机目录；**没有默认工作区**。可通过侧栏的 **＋ 添加** 用文件夹选择器登记，也可以调用工作区 API。
 - 登记信息保存在 `~/.kolorcore/workspaces.json`，只包含目录路径、昵称和时间等元数据；不会移动或复制目录。同一目录（解析真实路径、Windows 下忽略大小写）重复登记会返回原工作区。
 - 工作区根目录就是 Agent 的文件与 bash 工具边界：`read_file`、`write_file`、`list_files`、`bash` 等工具都在当前工作区里工作。
-- 工作区可以**改昵称**或**删除工作区**。删除只取消登记，不删除目录和其中的数据；工作区里的会话、消息与定时任务保存在 `<workspace>/.kolorcore/chats.db`。
+- 工作区可以**改昵称**或**删除工作区**。删除只取消登记，不删除目录和其中的数据；工作区里的会话与消息保存在 `<workspace>/.kolorcore/chats.db`。
 - 旧版工作区的 `.kolorbot/chats.db` 会在首次打开时迁移到 `.kolorcore/chats.db`。
 
 ### 会话（Chat）
@@ -65,11 +65,11 @@ pnpm web -- --host 127.0.0.1 --port 3399
 - 每个工作区可以有任意多个会话；没有固定的 `main` 会话。会话 id 形如 `chat_<12 位>`，工作区 id 形如 `ws_<12 位>`。
 - 不同会话的模型上下文完全隔离：切换会话不会把另一会话的消息装进上下文，也不会跨会话共享摘要或人设。
 - 会话列表展示名称、消息数和预览，第一轮用户消息会自动成为标题（首条消息去空白后的前 32 个字符）。每个会话可以改昵称或删除；删除会话会删除它的消息和属于它的定时任务，但保留工作区目录。
-- 侧栏顺序为：工作区操作 → **定时** → **通知** → **＋ 新会话** → 会话列表 → 左下角齿轮。左下角齿轮里有全局的 **技能与插件** / **模型** 两个入口；通知页面由内置通知插件动态提供，并不是核心写死的页面。
+- 侧栏顺序为：工作区操作 → **定时** → **通知** → **＋ 新会话** → 会话列表 → 左下角齿轮。左下角齿轮里有全局的 **技能与插件** / **模型** 两个入口；**定时**和**通知**都来自内置插件，由插件通过 `api.sidebar` / `api.page` 动态挂载，核心只保留插件承载页。
 - 会话支持运行中的实时输出（SSE）、取消、断线后重放当前运行事件；**每个会话同时只运行一轮**，不同会话可以并行。
 - 输入 **`/compact`** 会手动压缩当前会话：隔离的无工具模型把旧摘要与新增消息合并为累计摘要，更新压缩边界；原始消息仍保留在数据库里供审计，但不再发送给模型。**`/clear` 已移除**，不会自动逐轮压缩。
 
-会话数据表：`chats`（含手动压缩摘要与边界）、`chat_messages`、`scheduled_tasks`。内置通知插件自己的收件箱则保存在 `<workspace>/.kolorcore/plupins/notifications/notifications.json`。
+会话数据表：`chats`（含手动压缩摘要与边界）、`chat_messages`。内置定时插件把任务保存在 `<workspace>/.kolorcore/plupins/schedule/schedules.db`（首次启动会从旧 `chats.db` 的 `scheduled_tasks` 表迁移一次）；内置通知插件的收件箱保存在 `<workspace>/.kolorcore/plupins/notifications/notifications.json`。
 
 ### 主要组成
 
@@ -78,10 +78,10 @@ pnpm web -- --host 127.0.0.1 --port 3399
 | 进程入口与 HTTP 服务 | `packages/kolorbot-web/src/core-server.ts`、`main.ts` | 配置解析、API、SSE、工作区运行时、工具装配、静态页面 |
 | 工作区与会话存储 | `packages/kolorbot-web/src/workspace-store.ts` | 登记表 `workspaces.json`、`chats.db`、消息/压缩字段与迁移 |
 | 会话运行 | `packages/kolorbot-web/src/agent-pool.ts`、`runs.ts` | 每个会话的 Agent 池、运行锁、事件缓冲与取消 |
-| 定时触发 | `schedule-store.ts`、`schedule-tools.ts`、`trigger-scheduler.ts`、`code-task-runner.ts` | 四种任务类型、持久化、到点投递和代码条件检查 |
+| 定时触发（内置插件） | `inner/plupins/schedule/` | 四种任务类型、独立 SQLite、六个 `schedule_*` 工具、调度器与代码条件检查 |
 | 模型与提供商 | `providers.ts`、`model-catalog.ts` | 提供商存储、协议、模型发现与 active 选择 |
 | Agent 主循环 | `packages/kolorbot-agent-loop/` | 模型客户端、工具调度、上下文、KolorFrame、后台 bash、MCP |
-| Web 界面 | `packages/kolorbot-web/public/` | 工作区/会话、聊天、定时、技能与插件、模型与动态插件页面 |
+| Web 界面 | `packages/kolorbot-web/public/` | 工作区/会话、聊天、技能与插件、模型；定时/通知等页面动态挂载自插件清单 |
 | 技能与插件 | `packages/kolorbot-skills/`、`packages/kolorbot-web/src/plupins.ts`、`inner/` | SKILL.md 发现、独立 plupin 运行时与内置内容 |
 
 ## 技能与插件
@@ -101,10 +101,11 @@ pnpm web -- --host 127.0.0.1 --port 3399
   - 用 `command` / `registerCommand` 注册命令，自动获得 `<id>_plupin({command,args})` 工具；
   - 用 `tool` / `registerTool` 注册原生命名的工具（例如通知插件的 `send_notification`，BrowserUse 使用命令型 `browseruse_plupin`）；
   - 用 `settings` 提供设置页数据与操作，用 `sidebar` / `page` / `route` 注册侧栏项、浏览器页面和 JSON HTTP 路由；
-  - 用 `host.workspace(id)` / `host.workspaceForChat(chatId)` 定位工作区，用 `onDispose` 清理资源。
+  - 用 `host.workspace(id)` / `host.workspaceForChat(chatId)` 定位工作区，用 `host.workspaces()` 与 `host.onEvent(...)` 管理跨工作区后台任务，用 `host.deliverNotice(...)` 向会话投递系统通知，用 `api.httpError(status, message)` 从插件路由返回 4xx/5xx；用 `onDispose` 清理资源。
 - 插件可以带自己的 `client.js`（导出 `mount(context)` 的浏览器 ES 模块）、CSS、图标和文件，通过 `/plupin-ui/<id>/*` 提供；前端从 `GET /api/plupin-ui` 取得 sidebar/pages 清单后动态挂载。通知插件正是这样把「通知」加到定时下面并显示自己的工作区通知收件箱。
 - 内置插件：
   - **BrowserUse** — [`inner/plupins/browseruse/`](inner/plupins/browseruse/plupin.mjs)：无头 Edge 真实浏览器、实时画面、快照、点击、输入、JS、WebMCP；工具 `browseruse_plupin`。对应使用说明在 `inner/skills/browseruse/SKILL.md`。
+  - **定时** — [`inner/plupins/schedule/`](inner/plupins/schedule/plupin.mjs)：通过插件 API 注册「定时」侧栏/页面、`schedule_create/list/get/update/complete/delete` 原生工具和 `/api/plupin-app/schedule/schedules*` 路由；调度器在插件内为每个工作区运行，到期用 `host.deliverNotice` 把 `task` 通知送回所属会话。数据在插件自己的 SQLite 中，旧内置表会一次性迁移。
   - **通知** — [`inner/plupins/notifications/`](inner/plupins/notifications/plupin.mjs)：注册原生 `send_notification` 工具、通知页面及 `/api/plupin-app/notifications/notifications*` 路由，通知保存在工作区插件 JSON 中。
 - 设置齿轮 → **技能与插件** → **插件** 分页列出已加载插件、命令、原生工具、内置标记与设置齿轮。全局 **模型** 页在齿轮菜单的另一项。
 - 插件是本地受信任代码，没有沙箱或签名校验；新装/修改插件需要重启服务，新插件页面需要刷新页面。

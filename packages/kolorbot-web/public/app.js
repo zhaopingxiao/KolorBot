@@ -26,7 +26,7 @@ const state = {
   compacting: false,
   /** Current folder listing shown by the workspace folder picker. */
   folder: null,
-  /** Current page: chat | skills | schedule | models, or a plupin page id. */
+  /** Current page: chat | skills | models, or a plupin page id. */
   page: 'chat',
   /** Active tab inside the Skills & Plugins settings page. */
   skillsTab: 'skills',
@@ -480,14 +480,11 @@ async function deleteWorkspacePrompt() {
 }
 
 function refreshWorkspacePage() {
-  if (state.page === 'schedule') void loadTriggerSchedules();
-  else {
-    const controller = plupinPageControllers.get(state.page);
-    if (controller !== undefined && typeof controller.refresh === 'function') {
-      void Promise.resolve(controller.refresh()).catch((error) => {
-        toast(error instanceof Error ? error.message : String(error), 'error');
-      });
-    }
+  const controller = plupinPageControllers.get(state.page);
+  if (controller !== undefined && typeof controller.refresh === 'function') {
+    void Promise.resolve(controller.refresh()).catch((error) => {
+      toast(error instanceof Error ? error.message : String(error), 'error');
+    });
   }
 }
 
@@ -749,7 +746,6 @@ async function selectSession(id) {
 const PAGES = {
   chat: { title: '会话', subtitle: '' },
   skills: { title: '技能与插件', subtitle: 'Agent Skills / 服务端 plupins' },
-  schedule: { title: '定时', subtitle: '四种触发 / 按会话投递' },
   models: { title: '模型', subtitle: '厂商集成 / OpenAI v1 / 代码接入' },
 };
 
@@ -799,10 +795,6 @@ function showPage(name, syncHash = true) {
   }
   closeDrawers();
   renderHeader();
-  if (name === 'schedule') {
-    void loadTriggerSchedules();
-    return;
-  }
   if (name === 'skills') {
     void loadSkillsTab(state.skillsTab);
     return;
@@ -936,6 +928,7 @@ function ensurePlupinController(pageId) {
       renderMarkdown,
       toast,
       getWorkspaceId: () => state.workspaceId,
+      getChats: () => state.chats,
     });
     const value = controller ?? {};
     plupinPageControllers.set(pageId, value);
@@ -2206,330 +2199,6 @@ async function saveTopic(topic) {
   }
 }
 
-/* ---------------- trigger schedules ---------------- */
-
-const TRIGGER_TYPE_LABELS = {
-  once: '单次',
-  chain: '连续',
-  frequency: '频率',
-  code: '代码',
-};
-
-const TRIGGER_STATUS_LABELS = {
-  active: '等待触发',
-  waiting: '等待 AI',
-  paused: '已暂停',
-  missed: '已错过',
-  completed: '已完成',
-};
-
-function triggerIsCoolingDown(task) {
-  return (
-    task.type === 'code' &&
-    task.status === 'active' &&
-    typeof task.codeCooldownUntil === 'string' &&
-    Date.parse(task.codeCooldownUntil) > Date.now()
-  );
-}
-
-function triggerStatusLabel(task) {
-  if (triggerIsCoolingDown(task)) return '冷却中';
-  if (task.type === 'code' && task.status === 'active') return '每分钟检查';
-  return TRIGGER_STATUS_LABELS[task.status] ?? task.status;
-}
-
-function triggerStatusClass(task) {
-  if (triggerIsCoolingDown(task) || task.status === 'missed') return 'task-status-blocked';
-  if (task.status === 'active') return 'task-status-pending';
-  if (task.status === 'waiting') return 'task-status-in_progress';
-  if (task.status === 'paused') return 'task-status-cancelled';
-  return 'task-status-done';
-}
-
-function renderTriggerTask(task) {
-  const item = el('div', 'list-item task-item');
-  const grow = el('div', 'grow');
-  const meta = el('div', 'task-meta');
-  meta.appendChild(el('span', 'task-kind', TRIGGER_TYPE_LABELS[task.type] ?? task.type));
-  meta.appendChild(
-    el('span', `task-status ${triggerStatusClass(task)}`, triggerStatusLabel(task)),
-  );
-  if (task.type === 'frequency' && task.everyMinutes !== undefined) {
-    meta.appendChild(el('span', 'task-kind', `每 ${task.everyMinutes} 分钟`));
-  }
-  if (task.type === 'code' && task.method) {
-    meta.appendChild(el('span', 'task-kind', `方法 ${task.method}`));
-  }
-  if (task.chatId) {
-    const chat = state.chats.find((entry) => entry.id === task.chatId);
-    meta.appendChild(el('span', 'task-kind', `会话：${chat?.name ?? task.chatId}`));
-  }
-  if (task.nextAt) {
-    meta.appendChild(el('span', 'task-due', `下一次 ${formatProjectTime(task.nextAt)}`));
-  }
-  if (task.type === 'code' && triggerIsCoolingDown(task)) {
-    meta.appendChild(
-      el('span', 'task-due', `冷却至 ${formatProjectTime(task.codeCooldownUntil)}`),
-    );
-  }
-  grow.appendChild(meta);
-  grow.appendChild(el('div', 'task-title', task.name));
-  grow.appendChild(el('div', 'task-detail', task.instruction));
-  if (task.waitReason) grow.appendChild(el('div', 'task-detail', task.waitReason));
-  if (task.type === 'code' && task.repairPending) {
-    grow.appendChild(el('div', 'task-detail', '已请求 AI 修复代码，等待所属会话空闲后送达。'));
-  }
-  const stats = [`触发 ${task.triggerCount ?? 0} 次`, `跳过 ${task.skipCount ?? 0} 次`];
-  if (task.type === 'code' && task.codeTrueStreak > 0) {
-    stats.push(`连续 true ${task.codeTrueStreak} 次`);
-  }
-  if (task.type === 'code' && task.codeFailures > 0) {
-    stats.push(`连续未触发 ${task.codeFailures} 次`);
-  }
-  if (task.type === 'code' && task.lastResult) {
-    stats.push(`上次结果 ${task.lastResult}`);
-  }
-  grow.appendChild(el('div', 'task-detail', stats.join(' · ')));
-  item.appendChild(grow);
-
-  if (task.status === 'active' || task.status === 'paused') {
-    const action = task.status === 'paused' ? 'resume' : 'pause';
-    const button = el('button', 'text-button', task.status === 'paused' ? '继续' : '暂停');
-    button.type = 'button';
-    button.addEventListener('click', async () => {
-      try {
-        await api(
-          `/api/schedules/${encodeURIComponent(task.id)}/${action}?workspace=${encodeURIComponent(state.workspaceId)}`,
-          { method: 'POST' },
-        );
-        await loadTriggerSchedules();
-        toast(action === 'pause' ? '定时任务已暂停' : '定时任务已继续');
-      } catch (error) {
-        toast(error.message, 'error');
-      }
-    });
-    item.appendChild(button);
-  }
-
-  const remove = el('button', 'text-button danger', '删除');
-  remove.type = 'button';
-  remove.addEventListener('click', async () => {
-    if (!window.confirm(`删除定时任务「${task.name}」？`)) return;
-    try {
-      await api(
-        `/api/schedules/${encodeURIComponent(task.id)}?workspace=${encodeURIComponent(state.workspaceId)}`,
-        { method: 'DELETE' },
-      );
-      await loadTriggerSchedules();
-      toast('定时任务已删除');
-    } catch (error) {
-      toast(error.message, 'error');
-    }
-  });
-  item.appendChild(remove);
-  return item;
-}
-
-async function loadTriggerSchedules() {
-  const list = $('#schedule-list');
-  if (!list) return;
-  if (!state.workspaceId) {
-    $('#schedule-count').textContent = '0 个任务';
-    list.innerHTML = '';
-    list.appendChild(el('p', 'topic-empty', '先添加并选择工作区。'));
-    return;
-  }
-  try {
-    const data = await api(`/api/schedules?workspace=${encodeURIComponent(state.workspaceId)}`);
-    const tasks = data?.tasks ?? [];
-    const count = $('#schedule-count');
-    if (count) count.textContent = `${tasks.length} 个任务`;
-    list.innerHTML = '';
-    if (tasks.length === 0) {
-      list.appendChild(
-        el(
-          'p',
-          'topic-empty',
-          '还没有定时任务。可以直接让 AI 创建一个单次、连续、频率或代码触发任务。',
-        ),
-      );
-      return;
-    }
-    for (const task of tasks) list.appendChild(renderTriggerTask(task));
-  } catch (error) {
-    toast(error.message, 'error');
-  }
-}
-
-/* ---------------- schedule ---------------- */
-
-const SCHEDULE_NODES = {
-  time: { container: '#task-times', type: 'time', value: '09:00' },
-  day: { container: '#task-days', type: 'number', value: '1', min: '1', max: '31' },
-  minute: { container: '#task-minutes', type: 'number', value: '0', min: '0', max: '59' },
-};
-
-function addScheduleNode(kind, value) {
-  const spec = SCHEDULE_NODES[kind];
-  const container = $(spec.container);
-  const row = el('div', 'node-row');
-  const input = document.createElement('input');
-  input.type = spec.type;
-  if (spec.min !== undefined) input.min = spec.min;
-  if (spec.max !== undefined) input.max = spec.max;
-  input.value = value ?? spec.value;
-  row.appendChild(input);
-
-  const remove = el('button', 'node-remove', '×');
-  remove.type = 'button';
-  remove.setAttribute('aria-label', '删除');
-  remove.addEventListener('click', () => {
-    row.remove();
-    syncScheduleNodes(container);
-  });
-  row.appendChild(remove);
-
-  container.appendChild(row);
-  syncScheduleNodes(container);
-  return row;
-}
-
-/** The last remaining row cannot be removed. */
-function syncScheduleNodes(container) {
-  const rows = [...container.querySelectorAll('.node-row')];
-  for (const row of rows) {
-    row.querySelector('.node-remove')?.classList.toggle('hidden', rows.length <= 1);
-  }
-}
-
-function resetScheduleNodes() {
-  for (const kind of ['time', 'day', 'minute']) {
-    const container = $(SCHEDULE_NODES[kind].container);
-    container.innerHTML = '';
-    addScheduleNode(kind);
-  }
-}
-
-function openSchedule() {
-  if (!state.session) return;
-  closeDrawers();
-  $('#task-error').textContent = '';
-  $('#task-name').value = '';
-  $('#task-type').value = 'daily';
-  resetScheduleNodes();
-  updateScheduleFields();
-  $('#schedule-dialog').showModal();
-  void loadTasks();
-}
-
-function updateScheduleFields() {
-  const type = $('#task-type').value;
-  $('#task-weekly').classList.toggle('hidden', type !== 'weekly');
-  $('#task-days-field').classList.toggle('hidden', type !== 'monthly');
-  $('#task-minutes-field').classList.toggle('hidden', type !== 'hourly');
-  $('#task-times-field').classList.toggle('hidden', type === 'hourly');
-}
-
-async function loadTasks() {
-  if (!state.session) return;
-  const data = await api(`/api/sessions/${state.session.id}/tasks`);
-  const list = $('#task-list');
-  list.innerHTML = '';
-  const unavailable = data?.available === false;
-  const notice = $('#task-unavailable');
-  notice.classList.toggle('hidden', !unavailable);
-  notice.textContent = unavailable
-    ? '定时任务不可用：调度器守护进程没有运行（用 run scheduler 启动）'
-    : '';
-  $('#task-add').disabled = unavailable;
-  if (unavailable) return;
-  const tasks = data?.tasks ?? [];
-
-  for (const task of tasks) {
-    const item = el('div', 'list-item');
-    const grow = el('div', 'grow');
-    grow.appendChild(el('div', 'list-name', task.name));
-    grow.appendChild(el('div', 'list-sub', task.description ?? ''));
-    item.appendChild(grow);
-
-    const remove = el('button', 'text-button danger', '删除');
-    remove.addEventListener('click', async () => {
-      await api(`/api/sessions/${state.session.id}/tasks/${task.id}`, { method: 'DELETE' });
-      await loadTasks();
-      toast('定时任务已删除');
-    });
-    item.appendChild(remove);
-    list.appendChild(item);
-  }
-}
-
-function readScheduleValues(kind) {
-  const container = $(SCHEDULE_NODES[kind].container);
-  return [...container.querySelectorAll('input')].map((input) => input.value);
-}
-
-function readTimes() {
-  const values = readScheduleValues('time').filter((value) => value !== '');
-  if (values.length === 0) throw new Error('至少填写一个时间');
-  for (const value of values) {
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) throw new Error('时间格式需为 HH:mm');
-  }
-  return [...new Set(values)];
-}
-
-function readNumbers(kind, label, min, max) {
-  const values = readScheduleValues(kind).filter((value) => value !== '');
-  if (values.length === 0) throw new Error(`至少填写一个${label}`);
-  const numbers = [];
-  for (const value of values) {
-    const number = Number(value);
-    if (!Number.isInteger(number) || number < min || number > max) {
-      throw new Error(`${label}需在 ${min}-${max} 之间`);
-    }
-    numbers.push(number);
-  }
-  return [...new Set(numbers)].sort((a, b) => a - b);
-}
-
-function buildSchedule() {
-  const type = $('#task-type').value;
-  if (type === 'hourly') {
-    return { type, minutes: readNumbers('minute', '分钟', 0, 59) };
-  }
-  const times = readTimes();
-  if (type === 'daily') return { type, times };
-  if (type === 'weekly') {
-    const weekdays = [...document.querySelectorAll('#task-weekly input:checked')].map((input) =>
-      Number(input.value),
-    );
-    if (weekdays.length === 0) throw new Error('至少选择一天');
-    return { type, weekdays, times };
-  }
-  return { type: 'monthly', days: readNumbers('day', '日期', 1, 31), times };
-}
-
-async function addTask() {
-  if (!state.session) return;
-  const name = $('#task-name').value.trim();
-  $('#task-error').textContent = '';
-  if (name === '') {
-    $('#task-error').textContent = '请填写任务名';
-    return;
-  }
-  try {
-    const schedule = buildSchedule();
-    await api(`/api/sessions/${state.session.id}/tasks`, {
-      method: 'POST',
-      body: JSON.stringify({ name, schedule }),
-    });
-    $('#task-name').value = '';
-    await loadTasks();
-    toast('定时任务已添加');
-  } catch (error) {
-    $('#task-error').textContent = error.message;
-  }
-}
-
 /* ---------------- skills & plupins ---------------- */
 
 async function loadSkillsTab(tab) {
@@ -3231,7 +2900,6 @@ function wire() {
     if (await createWorkspace(chosen)) closeFolderPicker();
   });
   $('#new-chat').addEventListener('click', () => void newChat());
-  $('#schedule-refresh').addEventListener('click', () => void loadTriggerSchedules());
   window.addEventListener('hashchange', () => showPage(pageFromHash(), false));
   $('#provider-protocol').addEventListener('change', () => updateProviderForm());
   $('#provider-vendor').addEventListener('change', () => {

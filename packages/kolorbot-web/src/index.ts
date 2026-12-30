@@ -4,13 +4,16 @@ export type { KolorCoreOptions, KolorCoreServer } from './core-server.js';
 export { resolveCoreConfig } from './core-config.js';
 export type { CoreConfig, CoreConfigOverrides } from './core-config.js';
 export { resolveKolorHome } from './home.js';
-export { Plupins } from './plupins.js';
+export { PlupinHttpError, Plupins } from './plupins.js';
 export type {
   PlupinApi,
   PlupinCommandOptions,
   PlupinCommandResult,
   PlupinLoadOptions,
   PlupinHost,
+  PlupinHostEvent,
+  PlupinNoticeInput,
+  PlupinNoticeResult,
   PlupinPageEntry,
   PlupinRouteContext,
   PlupinRouteHandler,
@@ -35,33 +38,6 @@ export type {
   StoredChatMessage,
   WorkspaceInfo,
 } from './workspace-store.js';
-export { ScheduleStore } from './schedule-store.js';
-export type {
-  CreateScheduleTaskInput,
-  ScheduleCodeResult,
-  ScheduleTask,
-  ScheduleTaskPatch,
-  ScheduleTaskStatus,
-  ScheduleTaskType,
-} from './schedule-store.js';
-export { createScheduleTools } from './schedule-tools.js';
-export type { ScheduleToolOptions } from './schedule-tools.js';
-export {
-  TriggerScheduler,
-  CODE_CHECK_INTERVAL_MS,
-  CODE_TRUE_STREAK_LIMIT,
-  CODE_COOLDOWN_MS,
-} from './trigger-scheduler.js';
-export type {
-  TriggerDeliveryResult,
-  TriggerSchedulerOptions,
-} from './trigger-scheduler.js';
-export { runCodeTask, CODE_TASK_TIMEOUT_MS } from './code-task-runner.js';
-export type {
-  CodeTaskInput,
-  CodeTaskRunOptions,
-  CodeTaskRunResult,
-} from './code-task-runner.js';
 export { AgentPool } from './agent-pool.js';
 export type { AgentPoolOptions } from './agent-pool.js';
 export {

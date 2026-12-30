@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createKolorCoreServer, type KolorCoreOptions, type KolorCoreServer } from '../src/core-server.js';
-import { ScheduleStore } from '../src/schedule-store.js';
 import { workspaceDbPath } from '../src/workspace-store.js';
 import { finish, readSse, startMockModelServer, textDelta, toolCall } from './helpers/mock-model.js';
 
@@ -125,6 +124,15 @@ async function makeCore(
   return { app, home, workspace, cleanup };
 }
 
+function copyBuiltinPlupins(t: TestContext, names: readonly string[]): string {
+  const root = mkdtempSync(join(tmpdir(), 'kolocore-builtin-plupins-'));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+  for (const name of names) {
+    cpSync(join(BUILTIN_PLUPINS_DIR, name), join(root, name), { recursive: true });
+  }
+  return root;
+}
+
 async function callJson(
   app: KolorCoreServer,
   path: string,
@@ -231,7 +239,6 @@ test('KolorCore branding is served and removed features have no routes', async (
   assert.match(page, /id="settings-toggle"/);
   const sidebarOrder = [
     'id="workspace-delete"',
-    'data-page="schedule"',
     'id="new-chat"',
     'id="chat-list"',
     'id="settings-area"',
@@ -241,6 +248,8 @@ test('KolorCore branding is served and removed features have no routes', async (
   assert.deepEqual([...positions].sort((a, b) => a - b), positions, 'sidebar controls follow the requested order');
   assert.equal(page.includes('data-page="notifications"'), false);
   assert.equal(page.includes('id="page-notifications"'), false);
+  assert.equal(page.includes('data-page="schedule"'), false);
+  assert.equal(page.includes('id="page-schedule"'), false);
   const settingsStart = page.indexOf('id="settings-area"');
   const settingsEnd = page.indexOf('</aside>', settingsStart);
   const settingsMarkup = page.slice(settingsStart, settingsEnd);
@@ -326,7 +335,7 @@ test('workspaces are explicit, chats live in <workspace>/.kolorcore/chats.db, an
   const tools = model.calls[0]?.tools ?? [];
   const names = tools.map((tool) => tool.function.name);
   assert.ok(names.includes('write_file'));
-  assert.ok(names.includes('schedule_create'));
+  assert.equal(names.includes('schedule_create'), false, 'schedules come from a builtin plupin');
   assert.equal(names.includes('send_notification'), false, 'notifications come from a builtin plupin');
   assert.equal(names.includes('search-do'), false);
   assert.equal(names.includes('read-round'), false);
@@ -465,46 +474,85 @@ test('skills and plupins have separate roots, tools, settings and legacy do is i
   assert.match(firstContext, /legacy-skill/);
 });
 
-test('one chat owns its schedules, and a due task notice is delivered back to that chat', async (t) => {
+test('builtin schedule plupin owns its page, tools, routes and per-workspace database', async (t) => {
   const model = await startCoreModel();
   t.after(() => model.close());
-  const { app, home, workspace } = await makeCore(t, model.url);
+  const plupinRoot = copyBuiltinPlupins(t, ['schedule']);
+  const { app, workspace } = await makeCore(t, model.url, { builtinPlupinsDir: plupinRoot });
+
+  const manifest = await callJson(app, '/api/plupin-ui');
+  const page = manifest.data.pages.find((entry: { id: string }) => entry.id === 'schedule');
+  assert.ok(page);
+  assert.equal(page.pluginId, 'schedule');
+  assert.equal(page.title, '定时');
+  assert.equal(page.scriptUrl, '/plupin-ui/schedule/client.js');
+  const sidebar = manifest.data.sidebar.find(
+    (entry: { id: string; pluginId: string }) =>
+      entry.id === 'schedule' && entry.pluginId === 'schedule',
+  );
+  assert.ok(sidebar);
+  assert.equal(sidebar.label, '定时');
+  assert.equal(sidebar.order, 10);
+  assert.equal(sidebar.after, undefined);
+  assert.equal(sidebar.iconUrl, '/plupin-ui/schedule/schedule.svg');
+  assert.equal((await fetch(`${app.url}/plupin-ui/schedule/client.js`)).status, 200);
+  assert.equal((await fetch(`${app.url}/plupin-ui/schedule/style.css`)).status, 200);
+  assert.equal((await fetch(`${app.url}/plupin-ui/schedule/schedule.svg`)).status, 200);
+  assert.equal((await callJson(app, `/api/schedules?workspace=test`)).status, 404);
+
   const ws = await addWorkspace(app, workspace);
   const chatOne = await createChat(app, ws);
   const chatTwo = await createChat(app, ws);
+  const listUrl = `/api/plupin-app/schedule/schedules?workspace=${ws}`;
 
   await sendChat(app, ws, chatOne, 'CREATE_SCHEDULE 请创建提醒');
+  const toolNames = (model.calls[0]?.tools ?? []).map((tool) => tool.function.name);
+  assert.ok(toolNames.includes('schedule_create'));
+  assert.ok(toolNames.includes('schedule_list'));
+  assert.ok(toolNames.includes('schedule_update'));
   await waitFor(async () => {
-    const list = (await callJson(app, `/api/schedules?workspace=${ws}`)).data.tasks as Array<{
-      name: string;
-      chatId?: string;
-    }>;
+    const list = (await callJson(app, listUrl)).data.tasks as Array<{ name: string }>;
     return list.some((task) => task.name === '核心提醒');
   }, 3000, 'schedule creation by tool');
 
-  const list = (await callJson(app, `/api/schedules?workspace=${ws}`)).data.tasks as Array<{
+  const list = (await callJson(app, listUrl)).data.tasks as Array<{
     id: string;
     name: string;
     chatId?: string;
-    status: string;
   }>;
   const task = list.find((entry) => entry.name === '核心提醒');
   assert.ok(task?.id);
-  assert.equal(task?.chatId, chatOne);
-  assert.equal((await callJson(app, `/api/schedules?workspace=${ws}&chat=${chatTwo}`)).data.tasks.length, 0);
+  assert.equal(task.chatId, chatOne);
+  assert.equal((await callJson(app, `${listUrl}&chat=${chatTwo}`)).data.tasks.length, 0);
+  assert.equal(
+    (await callJson(app, `/api/plupin-app/schedule/schedules/${task.id}/resume?workspace=${ws}`, { method: 'POST' })).status,
+    409,
+  );
+  assert.equal(
+    (await callJson(app, `/api/plupin-app/schedule/schedules/missing?workspace=${ws}`)).status,
+    404,
+  );
 
-  // Make the task due now through a second connection, then refresh the
-  // scheduler using its pause/resume HTTP actions.
-  const dbPath = workspaceDbPath(workspace);
-  const schedules = new ScheduleStore(dbPath);
-  assert.ok(schedules.task(task.id));
-  schedules.update(task.id, { nextAt: new Date(Date.now() - 1000).toISOString() });
-  schedules.close();
-  assert.equal((await callJson(app, `/api/schedules/${task.id}/pause?workspace=${ws}`, { method: 'POST' })).status, 200);
-  assert.equal((await callJson(app, `/api/schedules/${task.id}/resume?workspace=${ws}`, { method: 'POST' })).status, 200);
+  // The plugin owns the SQLite file; the core chat database has no schedule table.
+  const scheduleDbPath = join(workspace, '.kolorcore', 'plupins', 'schedule', 'schedules.db');
+  assert.equal(existsSync(scheduleDbPath), true);
+  const coreDb = new DatabaseSync(workspaceDbPath(workspace), { readOnly: true });
+  const coreTables = (coreDb.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{ name: string }>).map((row) => row.name);
+  coreDb.close();
+  assert.equal(coreTables.includes('scheduled_tasks'), false);
+
+  // Make the task due now, then reload the scheduler with its plugin HTTP actions.
+  const scheduleDb = new DatabaseSync(scheduleDbPath);
+  scheduleDb.prepare('UPDATE scheduled_tasks SET next_at = ? WHERE id = ?').run(
+    new Date(Date.now() - 1000).toISOString(),
+    task.id,
+  );
+  scheduleDb.close();
+  assert.equal((await callJson(app, `/api/plupin-app/schedule/schedules/${task.id}/pause?workspace=${ws}`, { method: 'POST' })).status, 200);
+  assert.equal((await callJson(app, `/api/plupin-app/schedule/schedules/${task.id}/resume?workspace=${ws}`, { method: 'POST' })).status, 200);
 
   await waitFor(async () => {
-    const current = (await callJson(app, `/api/schedules/${task.id}?workspace=${ws}`)).data.task;
+    const current = (await callJson(app, `/api/plupin-app/schedule/schedules/${task.id}?workspace=${ws}`)).data.task;
     return current?.status === 'completed';
   }, 4000, 'schedule completion');
   await waitFor(async () => {
@@ -516,11 +564,15 @@ test('one chat owns its schedules, and a due task notice is delivered back to th
   }, 4000, 'task notice in its owning chat');
   assert.equal((await conversation(app, ws, chatTwo)).messages.length, 0);
 
-  // Deleting the owning chat also removes its schedules.
+  // Deleting the owning chat also removes its plugin-owned schedules.
   assert.equal((await callJson(app, `/api/workspaces/${ws}/chats/${chatOne}`, { method: 'DELETE' })).status, 200);
-  assert.equal((await callJson(app, `/api/schedules?workspace=${ws}&include_completed=1`)).data.tasks.some((entry: { chatId?: string }) => entry.chatId === chatOne), false);
+  assert.equal(
+    (await callJson(app, `${listUrl}&include_completed=1`)).data.tasks.some(
+      (entry: { chatId?: string }) => entry.chatId === chatOne,
+    ),
+    false,
+  );
 });
-
 test('builtin notifications plupin adds its sidebar page, routes and send_notification tool', async (t) => {
   const model = await startCoreModel();
   t.after(() => model.close());
