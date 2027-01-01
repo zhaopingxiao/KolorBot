@@ -1,4 +1,4 @@
-# KolorCore 启停脚本：停掉正在跑的实例，然后后台拉起新的。
+# KolorCode 启停脚本：停掉正在跑的实例，然后后台拉起新的。
 #
 #   .\restart.cmd                      # 重启（默认 host 100.87.104.6:3399 -> 3420 -> 随机）
 #   .\restart.cmd stop                 # 只停
@@ -248,7 +248,7 @@ function Start-Kolor {
         $config = $response.Content | ConvertFrom-Json
         $model = if ($config.hasModel) { $config.activeModel.label } else { '未配置（去 Web 的「模型」页添加提供商）' }
         Write-Host ""
-        Write-Host "✔ KolorCore 已就绪" -ForegroundColor Green
+        Write-Host "✔ KolorCode 已就绪" -ForegroundColor Green
         Write-Host "  地址  $url"
         Write-Host "  版本  $($config.version)"
         Write-Host "  模型  $model"

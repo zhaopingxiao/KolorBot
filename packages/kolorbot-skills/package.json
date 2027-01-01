@@ -1,7 +1,7 @@
 {
-  "name": "kolocore-skills",
+  "name": "kolorcode-skills",
   "version": "0.4.0",
-  "description": "KolorCore skill discovery: Claude-standard SKILL.md roots, browser code entries and stable signatures.",
+  "description": "KolorCode skill discovery: Claude-standard SKILL.md roots, browser code entries and stable signatures.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/src/index.js",

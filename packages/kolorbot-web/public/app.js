@@ -1,6 +1,28 @@
-/* KolorCore web client: vanilla ES module, no build step. */
+/* KolorCode web client: vanilla ES module, no build step. */
 
 const $ = (selector) => document.querySelector(selector);
+
+function legacyStorageKey(key) {
+  return key.startsWith('kolorcode.') ? `kolocore.${key.slice('kolorcode.'.length)}` : null;
+}
+
+function readStoredValue(key) {
+  const current = localStorage.getItem(key);
+  if (current !== null) return current;
+  const legacyKey = legacyStorageKey(key);
+  if (legacyKey === null) return null;
+  const legacy = localStorage.getItem(legacyKey);
+  if (legacy === null) return null;
+  localStorage.setItem(key, legacy);
+  localStorage.removeItem(legacyKey);
+  return legacy;
+}
+
+function removeStoredValue(key) {
+  localStorage.removeItem(key);
+  const legacyKey = legacyStorageKey(key);
+  if (legacyKey !== null) localStorage.removeItem(legacyKey);
+}
 
 const state = {
   /** Active workspace and chat. Workspaces are directories chosen by the user. */
@@ -320,7 +342,7 @@ function activeWorkspace() {
 function setComposerEnabled(enabled) {
   const input = $('#input');
   input.disabled = !enabled;
-  input.placeholder = enabled ? '给 KolorCore 发消息…' : '先添加工作区并新建会话';
+  input.placeholder = enabled ? '给 KolorCode 发消息…' : '先添加工作区并新建会话';
   $('#send').disabled = !enabled;
 }
 
@@ -455,7 +477,7 @@ async function deleteWorkspacePrompt() {
   if (!workspace) return;
   if (
     !window.confirm(
-      `从 KolorCore 删除工作区「${workspace.name}」？\n不会删除目录，也不会删除其中的 .kolorcore 会话数据。`,
+      `从 KolorCode 删除工作区「${workspace.name}」？\n不会删除目录，也不会删除其中的 .kolorcode 会话数据。`,
     )
   ) {
     return;
@@ -465,7 +487,7 @@ async function deleteWorkspacePrompt() {
     clearPendingTurn();
     state.queued = null;
     await api(`/api/workspaces/${encodeURIComponent(workspace.id)}`, { method: 'DELETE' });
-    localStorage.removeItem(`kolocore.chat.${workspace.id}`);
+    removeStoredValue(`kolorcode.chat.${workspace.id}`);
     state.workspaceId = null;
     state.chatId = null;
     state.conversationSignature = '';
@@ -497,7 +519,7 @@ async function loadWorkspaces() {
     data = { workspaces: [] };
   }
   state.workspaces = data?.workspaces ?? [];
-  const saved = localStorage.getItem('kolocore.workspace') ?? '';
+  const saved = readStoredValue('kolorcode.workspace') ?? '';
   state.workspaceId = state.workspaces.some((workspace) => workspace.id === saved)
     ? saved
     : (state.workspaces[0]?.id ?? null);
@@ -515,7 +537,7 @@ async function createWorkspace(path) {
     });
     const id = data?.workspace?.id;
     if (!id) return false;
-    localStorage.setItem('kolocore.workspace', id);
+    localStorage.setItem('kolorcode.workspace', id);
     await loadWorkspaces();
     await selectWorkspace(id);
     toast('工作区已添加');
@@ -532,7 +554,7 @@ async function selectWorkspace(id) {
   state.workspaceId = id;
   state.chatId = null;
   state.conversationSignature = '';
-  localStorage.setItem('kolocore.workspace', id);
+  localStorage.setItem('kolorcode.workspace', id);
   renderWorkspaceSelect();
   await loadChats(false);
   await loadConversation();
@@ -616,14 +638,14 @@ async function loadChats(autoSelect) {
   }
   const data = await api(`/api/workspaces/${encodeURIComponent(state.workspaceId)}/chats`);
   state.chats = data?.chats ?? [];
-  const saved = localStorage.getItem(`kolocore.chat.${state.workspaceId}`) ?? '';
+  const saved = readStoredValue(`kolorcode.chat.${state.workspaceId}`) ?? '';
   if (state.chatId && !state.chats.some((chat) => chat.id === state.chatId)) state.chatId = null;
   if (!state.chatId) {
     state.chatId = state.chats.some((chat) => chat.id === saved)
       ? saved
       : (state.chats[0]?.id ?? null);
   }
-  if (state.chatId) localStorage.setItem(`kolocore.chat.${state.workspaceId}`, state.chatId);
+  if (state.chatId) localStorage.setItem(`kolorcode.chat.${state.workspaceId}`, state.chatId);
   renderChatList();
   if (state.chatId && state.chats.find((chat) => chat.id === state.chatId)?.running) {
     state.runningIds.add(state.chatId);
@@ -644,7 +666,7 @@ async function newChat() {
     if (!chat) return;
     detachRun();
     state.chatId = chat.id;
-    localStorage.setItem(`kolocore.chat.${state.workspaceId}`, chat.id);
+    localStorage.setItem(`kolorcode.chat.${state.workspaceId}`, chat.id);
     await loadChats(true);
     await loadConversation();
     showPage('chat');
@@ -669,7 +691,7 @@ async function selectChat(id) {
   state.chatId = id;
   state.conversationSignature = '';
   state.queued = null;
-  localStorage.setItem(`kolocore.chat.${state.workspaceId}`, id);
+  localStorage.setItem(`kolorcode.chat.${state.workspaceId}`, id);
   renderChatList();
   await loadConversation();
   showPage('chat');
@@ -2293,7 +2315,7 @@ async function loadPlupins() {
   const plupins = data?.plupins ?? [];
   if (plupins.length === 0) {
     list.appendChild(
-      el('p', 'topic-empty', `还没有插件。把插件目录放进 ${data?.root ?? '~/.kolorcore/plupins'}，每个目录包含 plupin.mjs。`),
+      el('p', 'topic-empty', `还没有插件。把插件目录放进 ${data?.root ?? '~/.kolorcode/plupins'}，每个目录包含 plupin.mjs。`),
     );
     return;
   }
@@ -2999,7 +3021,7 @@ function closePluginPage(restoreHash = true) {
  * Open a full-screen page from a skill plugin.
  *
  * The page gets its own URL hash, so browser Back closes it and returns to the
- * previous KolorCore page. Render into `root`; everything is plain DOM.
+ * previous KolorCode page. Render into `root`; everything is plain DOM.
  */
 function openPluginPage(options = {}) {
   closePluginPage(false);
@@ -3141,7 +3163,7 @@ async function loadSkillCode() {
       const module = await import(`${skill.url}${skill.url.includes('?') ? '&' : '?'}v=${Date.now()}`);
       const activate = module.default ?? module.activate;
       if (typeof activate === 'function') {
-        await activate(window.KolorCore);
+        await activate(window.KolorCode);
       }
     } catch (error) {
       console.error(`skill code "${skill.id}" failed to load`, error);
@@ -3149,7 +3171,7 @@ async function loadSkillCode() {
   }
 }
 
-const KolorCore = Object.freeze({
+const KolorCode = Object.freeze({
   version: '1.0',
   /** Full conversation object with its stored messages. */
   async getConversation() {
@@ -3210,9 +3232,10 @@ const KolorCore = Object.freeze({
   },
 });
 
-// Keep the old global as an alias so existing skill plugins keep working.
-window.KolorCore = KolorCore;
-window.KolorBot = KolorCore;
+// Keep old global names as aliases so existing skill code plugins keep working.
+window.KolorCode = KolorCode;
+window.KolorCore = KolorCode;
+window.KolorBot = KolorCode;
 addPluginStyle(pluginBaseStyle);
 
 async function init() {

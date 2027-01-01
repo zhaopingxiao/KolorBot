@@ -5,7 +5,7 @@ import {
   type KolorEvent,
   type KolorFrameOptions,
   type ToolDefinition,
-} from 'kolocore-agent-loop';
+} from 'kolorcode-agent-loop';
 import type { ModelTarget } from './providers.js';
 
 export interface AgentPoolOptions {

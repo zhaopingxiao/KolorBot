@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createKolorCoreServer, type KolorCoreOptions, type KolorCoreServer } from '../src/core-server.js';
+import { createKolorCodeServer, type KolorCodeOptions, type KolorCodeServer } from '../src/core-server.js';
 import { workspaceDbPath } from '../src/workspace-store.js';
 import { finish, readSse, startMockModelServer, textDelta, toolCall } from './helpers/mock-model.js';
 
@@ -18,9 +18,9 @@ const BUILTIN_PLUPINS_DIR =
 const UNSAFE_FETCH_PORTS = [6000, 6566, 6665, 6666, 6667, 6668, 6669, 6697, 10080];
 
 /** fetch() rejects a few browser-unsafe ports; ask the OS for another one. */
-async function createTestCore(options: KolorCoreOptions): Promise<KolorCoreServer> {
+async function createTestCore(options: KolorCodeOptions): Promise<KolorCodeServer> {
   for (;;) {
-    const app = await createKolorCoreServer(options);
+    const app = await createKolorCodeServer(options);
     if (!UNSAFE_FETCH_PORTS.includes(app.port)) return app;
     await app.close();
   }
@@ -98,11 +98,11 @@ async function makeCore(
   t: TestContext,
   modelUrl: string,
   extra: Record<string, unknown> = {},
-): Promise<{ app: KolorCoreServer; home: string; workspace: string; cleanup: () => Promise<void> }> {
-  const home = mkdtempSync(join(tmpdir(), 'kolocore-e2e-'));
+): Promise<{ app: KolorCodeServer; home: string; workspace: string; cleanup: () => Promise<void> }> {
+  const home = mkdtempSync(join(tmpdir(), 'kolorcode-e2e-'));
   const workspace = join(home, 'project-a');
   mkdirSync(workspace, { recursive: true });
-  // A legacy persona file must have no effect in KolorCore.
+  // A legacy persona file must have no effect in KolorCode.
   mkdirSync(join(home, 'agent'), { recursive: true });
   writeFileSync(join(home, 'agent', 'AI.md'), 'PERSONA_SENTINEL', 'utf8');
   const app = await createTestCore({
@@ -125,7 +125,7 @@ async function makeCore(
 }
 
 function copyBuiltinPlupins(t: TestContext, names: readonly string[]): string {
-  const root = mkdtempSync(join(tmpdir(), 'kolocore-builtin-plupins-'));
+  const root = mkdtempSync(join(tmpdir(), 'kolorcode-builtin-plupins-'));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   for (const name of names) {
     cpSync(join(BUILTIN_PLUPINS_DIR, name), join(root, name), { recursive: true });
@@ -134,7 +134,7 @@ function copyBuiltinPlupins(t: TestContext, names: readonly string[]): string {
 }
 
 async function callJson(
-  app: KolorCoreServer,
+  app: KolorCodeServer,
   path: string,
   init: RequestInit = {},
 ): Promise<{ status: number; data: any; text: string }> {
@@ -152,7 +152,7 @@ async function callJson(
   return { status: response.status, data, text };
 }
 
-async function addWorkspace(app: KolorCoreServer, path: string): Promise<string> {
+async function addWorkspace(app: KolorCodeServer, path: string): Promise<string> {
   const result = await callJson(app, '/api/workspaces', {
     method: 'POST',
     body: JSON.stringify({ path }),
@@ -161,7 +161,7 @@ async function addWorkspace(app: KolorCoreServer, path: string): Promise<string>
   return result.data.workspace.id as string;
 }
 
-async function createChat(app: KolorCoreServer, workspaceId: string): Promise<string> {
+async function createChat(app: KolorCodeServer, workspaceId: string): Promise<string> {
   const result = await callJson(app, `/api/workspaces/${workspaceId}/chats`, {
     method: 'POST',
     body: JSON.stringify({}),
@@ -171,7 +171,7 @@ async function createChat(app: KolorCoreServer, workspaceId: string): Promise<st
 }
 
 async function sendChat(
-  app: KolorCoreServer,
+  app: KolorCodeServer,
   workspaceId: string,
   chatId: string,
   text: string,
@@ -189,7 +189,7 @@ async function sendChat(
 }
 
 async function conversation(
-  app: KolorCoreServer,
+  app: KolorCodeServer,
   workspaceId: string,
   chatId: string,
 ): Promise<{
@@ -222,14 +222,14 @@ async function waitFor(
   }
 }
 
-test('KolorCore branding is served and removed features have no routes', async (t) => {
+test('KolorCode branding is served and removed features have no routes', async (t) => {
   const model = await startCoreModel();
   t.after(() => model.close());
   const { app } = await makeCore(t, model.url);
 
   const page = await (await fetch(`${app.url}/`)).text();
-  assert.match(page, /<title>KolorCore<\/title>/);
-  assert.match(page, /class="brand-name">KolorCore</);
+  assert.match(page, /<title>KolorCode<\/title>/);
+  assert.match(page, /class="brand-name">KolorCode</);
   assert.doesNotMatch(page, /KolorBot|data-page="tasks"|id="agent-card"|id="page-tasks"|历史/);
   assert.match(page, /id="workspace-select"/);
   assert.match(page, /id="chat-list"/);
@@ -277,7 +277,7 @@ test('KolorCore branding is served and removed features have no routes', async (
   assert.equal(Array.isArray(skills.data.skills), true);
 });
 
-test('workspaces are explicit, chats live in <workspace>/.kolorcore/chats.db, and chats are isolated', async (t) => {
+test('workspaces are explicit, chats live in <workspace>/.kolorcode/chats.db, and chats are isolated', async (t) => {
   const model = await startCoreModel();
   t.after(() => model.close());
   const { app, home, workspace } = await makeCore(t, model.url);
@@ -304,7 +304,7 @@ test('workspaces are explicit, chats live in <workspace>/.kolorcore/chats.db, an
   assert.equal(missing.status, 400);
 
   const dbA = workspaceDbPath(workspace);
-  assert.equal(dbA, join(realpathSync(workspace), '.kolorcore', 'chats.db'));
+  assert.equal(dbA, join(realpathSync(workspace), '.kolorcode', 'chats.db'));
   assert.equal(existsSync(dbA), true);
   assert.equal(existsSync(join(home, 'agent', 'conversation-long.db')), false);
   assert.equal(existsSync(join(home, 'agent', 'workspace')), false);
@@ -367,37 +367,43 @@ test('workspaces are explicit, chats live in <workspace>/.kolorcore/chats.db, an
   assert.equal((await callJson(app, `/api/workspaces/${wsA}/chats`)).data.workspace.name, '项目 A（改昵称）');
   assert.equal((await callJson(app, `/api/workspaces/${wsB}`, { method: 'DELETE' })).status, 200);
   assert.equal(existsSync(wsBPath), true, 'unregistering a workspace keeps its directory');
-  assert.equal(existsSync(join(wsBPath, '.kolorcore', 'chats.db')), true);
+  assert.equal(existsSync(join(wsBPath, '.kolorcode', 'chats.db')), true);
 });
 
-test('legacy .kolorbot workspace data migrates to .kolorcore on first open', async (t) => {
+test('legacy .kolorcore and .kolorbot workspace data migrate to .kolorcode on first open', async (t) => {
   const model = await startCoreModel();
   t.after(() => model.close());
   const { app, home } = await makeCore(t, model.url);
-  const workspace = join(home, 'legacy-workspace');
-  const legacyDir = join(workspace, '.kolorbot');
-  mkdirSync(legacyDir, { recursive: true });
-  const db = new DatabaseSync(join(legacyDir, 'chats.db'));
-  db.exec(`
-    CREATE TABLE chats (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-    CREATE TABLE chat_messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, role TEXT NOT NULL, data_json TEXT NOT NULL, created_at TEXT NOT NULL);
-    CREATE TABLE chat_notifications (id TEXT PRIMARY KEY, chat_id TEXT, title TEXT NOT NULL DEFAULT '', content TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'other', created_at TEXT NOT NULL);
-    INSERT INTO chats VALUES ('chat_legacy000001', '旧会话', '2026-12-27T00:00:00.000Z', '2026-12-27T00:00:00.000Z');
-  `);
-  db.close();
-  const id = await addWorkspace(app, workspace);
-  const chats = await callJson(app, `/api/workspaces/${id}/chats`);
-  assert.equal(chats.status, 200);
-  assert.equal(chats.data.chats[0]?.name, '旧会话');
-  assert.equal(existsSync(join(workspace, '.kolorcore', 'chats.db')), true);
-  assert.equal(existsSync(legacyDir), false);
-  assert.equal(workspaceDbPath(workspace).endsWith(join('.kolorcore', 'chats.db')), true);
+  const legacyCases: Array<[string, string]> = [
+    ['.kolorcore', '旧 KolorCore 会话'],
+    ['.kolorbot', '旧 KolorBot 会话'],
+  ];
+  for (const [legacyName, legacyTitle] of legacyCases) {
+    const workspace = join(home, `legacy-${legacyName.slice(1)}-workspace`);
+    const legacyDir = join(workspace, legacyName);
+    mkdirSync(legacyDir, { recursive: true });
+    const db = new DatabaseSync(join(legacyDir, 'chats.db'));
+    db.exec(`
+      CREATE TABLE chats (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE chat_messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, role TEXT NOT NULL, data_json TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE TABLE chat_notifications (id TEXT PRIMARY KEY, chat_id TEXT, title TEXT NOT NULL DEFAULT '', content TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'other', created_at TEXT NOT NULL);
+      INSERT INTO chats VALUES ('chat_legacy000001', '${legacyTitle}', '2026-12-27T00:00:00.000Z', '2026-12-27T00:00:00.000Z');
+    `);
+    db.close();
+    const id = await addWorkspace(app, workspace);
+    const chats = await callJson(app, `/api/workspaces/${id}/chats`);
+    assert.equal(chats.status, 200);
+    assert.equal(chats.data.chats[0]?.name, legacyTitle);
+    assert.equal(existsSync(join(workspace, '.kolorcode', 'chats.db')), true);
+    assert.equal(existsSync(legacyDir), false);
+    assert.equal(workspaceDbPath(workspace).endsWith(join('.kolorcode', 'chats.db')), true);
+  }
 });
 
 test('skills and plupins have separate roots, tools, settings and legacy do is ignored', async (t) => {
   const model = await startCoreModel();
   t.after(() => model.close());
-  const plupinRoot = mkdtempSync(join(tmpdir(), 'kolocore-plupin-fixture-'));
+  const plupinRoot = mkdtempSync(join(tmpdir(), 'kolorcode-plupin-fixture-'));
   t.after(() => rmSync(plupinRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const plupinDir = join(plupinRoot, 'echo-plupin');
   mkdirSync(plupinDir, { recursive: true });
@@ -534,7 +540,7 @@ test('builtin schedule plupin owns its page, tools, routes and per-workspace dat
   );
 
   // The plugin owns the SQLite file; the core chat database has no schedule table.
-  const scheduleDbPath = join(workspace, '.kolorcore', 'plupins', 'schedule', 'schedules.db');
+  const scheduleDbPath = join(workspace, '.kolorcode', 'plupins', 'schedule', 'schedules.db');
   assert.equal(existsSync(scheduleDbPath), true);
   const coreDb = new DatabaseSync(workspaceDbPath(workspace), { readOnly: true });
   const coreTables = (coreDb.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{ name: string }>).map((row) => row.name);
@@ -576,7 +582,7 @@ test('builtin schedule plupin owns its page, tools, routes and per-workspace dat
 test('builtin notifications plupin adds its sidebar page, routes and send_notification tool', async (t) => {
   const model = await startCoreModel();
   t.after(() => model.close());
-  const plupinRoot = mkdtempSync(join(tmpdir(), 'kolocore-notifications-plupin-'));
+  const plupinRoot = mkdtempSync(join(tmpdir(), 'kolorcode-notifications-plupin-'));
   t.after(() => rmSync(plupinRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   cpSync(
     join(BUILTIN_PLUPINS_DIR, 'notifications'),
@@ -638,7 +644,7 @@ test('builtin notifications plupin adds its sidebar page, routes and send_notifi
   assert.equal(notice.chatId, chatId);
   assert.equal(notice.source, 'chat');
   assert.equal(
-    existsSync(join(workspace, '.kolorcore', 'plupins', 'notifications', 'notifications.json')),
+    existsSync(join(workspace, '.kolorcode', 'plupins', 'notifications', 'notifications.json')),
     true,
   );
 
@@ -719,7 +725,7 @@ test('/clear is gone and /compact replaces model context while retaining raw mes
 test('restarting never emits wake/good_morning notices and never runs a summary model turn', async (t) => {
   const model = await startCoreModel();
   t.after(() => model.close());
-  const home = mkdtempSync(join(tmpdir(), 'kolocore-restart-'));
+  const home = mkdtempSync(join(tmpdir(), 'kolorcode-restart-'));
   const workspace = join(home, 'workspace');
   mkdirSync(workspace, { recursive: true });
   const options = {
@@ -733,7 +739,7 @@ test('restarting never emits wake/good_morning notices and never runs a summary 
     apiKey: 'sk-test',
   };
   const app = await createTestCore(options);
-  let reopened: KolorCoreServer | undefined;
+  let reopened: KolorCodeServer | undefined;
   t.after(async () => {
     await reopened?.close();
     rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });

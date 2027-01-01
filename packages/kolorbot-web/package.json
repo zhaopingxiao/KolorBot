@@ -1,13 +1,13 @@
 {
-  "name": "kolocore-web",
+  "name": "kolorcode-web",
   "version": "0.4.0",
-  "description": "KolorCore Web: workspace-scoped chats in <workspace>/.kolorcore/chats.db, manual /compact, scheduled triggers, skills, plupins, notifications and model providers.",
+  "description": "KolorCode Web: workspace-scoped chats in <workspace>/.kolorcode/chats.db, manual /compact, scheduled triggers, skills, plupins, notifications and model providers.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
   "bin": {
-    "kolocore-web": "./dist/src/bin.js"
+    "kolorcode-web": "./dist/src/bin.js"
   },
   "exports": {
     ".": {
@@ -31,8 +31,8 @@
     "start": "node dist/src/bin.js"
   },
   "dependencies": {
-    "kolocore-agent-loop": "workspace:*",
-    "kolocore-skills": "workspace:*"
+    "kolorcode-agent-loop": "workspace:*",
+    "kolorcode-skills": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",

@@ -1,24 +1,24 @@
-# kolocore-web
+# kolorcode-web
 
-KolorCore 的 Web 服务与 UI。包名 `kolocore-web`，目录名保留 `kolorbot-web`。
+KolorCode 的 Web 服务与 UI。包名 `kolorcode-web`，目录名保留 `kolorbot-web`。
 
 ## 入口与核心文件
 
-`src/bin.ts` → `src/main.ts` → `src/core-server.ts` 的 `createKolorCoreServer()`。
+`src/bin.ts` → `src/main.ts` → `src/core-server.ts` 的 `createKolorCodeServer()`。
 
 | 文件 | 内容 |
 | --- | --- |
-| `src/core-config.ts` / `src/home.ts` | 全局配置；默认 `~/.kolorcore`，首次默认启动迁移旧 `~/.kolorbot`；**没有** workspace/frameRoot/conversationDbPath |
-| `src/workspace-store.ts` | `WorkspaceRegistry`（`<home>/workspaces.json`，登记/改名/删除/去重）+ `WorkspaceChatStore`（`<workspace>/.kolorcore/chats.db`，迁移旧 `.kolorbot`、会话/消息/压缩字段） |
-| `src/plupins.ts` | 独立插件加载器（`~/.kolorcore/plupins` + `inner/plupins`），`<id>_plupin` 命令工具、原生 `api.tool`、`sidebar/page/route` 扩展、`httpError`、`host.workspaces/onEvent/deliverNotice`、设置/资源；不读取 skill 目录 |
+| `src/core-config.ts` / `src/home.ts` | 全局配置；默认 `~/.kolorcode`，首次默认启动迁移旧 `~/.kolorcore`/`~/.kolorbot`，旧 `KOLORCORE_HOME`/`KOLOR_HOME` 仍兼容；**没有** workspace/frameRoot/conversationDbPath |
+| `src/workspace-store.ts` | `WorkspaceRegistry`（`<home>/workspaces.json`，登记/改名/删除/去重）+ `WorkspaceChatStore`（`<workspace>/.kolorcode/chats.db`，迁移旧 `.kolorcore`/`.kolorbot` 的 DB 与插件数据、会话/消息/压缩字段） |
+| `src/plupins.ts` | 独立插件加载器（`~/.kolorcode/plupins` + `inner/plupins`），`<id>_plupin` 命令工具、原生 `api.tool`、`sidebar/page/route` 扩展、`httpError`、`host.workspaces/onEvent/deliverNotice`、设置/资源；不读取 skill 目录 |
 | `src/core-server.ts` | 多工作区/多会话 HTTP + SSE、文件夹选择 API、按 chat 的 AgentPool/RunBroker、无工具 summaryPool、模型、技能、plupins 页面/路由/资源挂载、插件 host 事件与通知投递 |
 | `public/index.html` / `app.js` / `styles.css` | 工作区选择/改昵称/删除，文件夹选择 dialog，会话行编辑/删除，`/compact` 摘要卡，技能与插件（两分页）/模型页；定时/通知等插件页与侧栏项从 `/api/plupin-ui` 动态挂载 |
 
 ## 数据
 
-- 全局：`~/.kolorcore/workspaces.json`、`~/.kolorcore/agent/providers.json`、`~/.kolorcore/agent/skills/`、`~/.kolorcore/plupins/`；内置技能在 `inner/skills/`，内置插件在 `inner/plupins/`。
-- 工作区：`<workspace>/.kolorcore/chats.db`。表 `chats`（含 `compacted_summary` / `compacted_through_rowid` / `compacted_at`）、`chat_messages`；定时插件把任务保存在 `<workspace>/.kolorcore/plupins/schedule/schedules.db`（旧 `chats.db.scheduled_tasks` 首次自动迁移一次），通知由内置通知插件保存到 `<workspace>/.kolorcore/plupins/notifications/notifications.json`。
-- 没有 `round_summaries` / `archived_rounds` / `conversation_meta` / AI.md 注入；旧 `~/.kolorcore` 首次启动迁移旧 home 与旧工作区 `.kolorbot/chats.db`。
+- 全局：`~/.kolorcode/workspaces.json`、`~/.kolorcode/agent/providers.json`、`~/.kolorcode/agent/skills/`、`~/.kolorcode/plupins/`；内置技能在 `inner/skills/`，内置插件在 `inner/plupins/`。
+- 工作区：`<workspace>/.kolorcode/chats.db`。表 `chats`（含 `compacted_summary` / `compacted_through_rowid` / `compacted_at`）、`chat_messages`；定时插件把任务保存在 `<workspace>/.kolorcode/plupins/schedule/schedules.db`（旧 `chats.db.scheduled_tasks` 首次自动迁移一次），通知由内置通知插件保存到 `<workspace>/.kolorcode/plupins/notifications/notifications.json`。
+- 没有 `round_summaries` / `archived_rounds` / `conversation_meta` / AI.md 注入；首次默认启动会把旧 `~/.kolorcore`/`~/.kolorbot` home 迁移到 `~/.kolorcode`，首次打开工作区会把旧 `.kolorcore`/`.kolorbot` 会话与插件数据迁移到 `.kolorcode`。
 
 ## 会话运行与 `/compact`
 
@@ -41,13 +41,13 @@ KolorCore 的 Web 服务与 UI。包名 `kolocore-web`，目录名保留 `kolorb
 
 ## 已清理的旧模块
 
-`src/server.ts`、`src/config.ts`、`src/conversation-session.ts`、`src/long-context.ts`、`src/search-tool.ts`、`src/task-scheduler.ts`、`src/topic-classifier.ts`、`src/topic-projects.ts`、`src/diary-idle.ts`、`src/diary-tools.ts`、`src/heartbeat.ts`、`src/notification-tools.ts` 以及旧包 `packages/kolorbot-conversation`、`packages/kolorbot-memory` 已删除；`src/schedule-store.ts`、`schedule-tools.ts`、`trigger-scheduler.ts`、`code-task-runner.ts` 已移为 `inner/plupins/schedule/` 插件模块，其单测在插件目录运行。`kolocore-web` 包入口只导出新核心/活跃 API；通知/定时功能由内置插件与 `core.e2e.test.ts` 覆盖。
+`src/server.ts`、`src/config.ts`、`src/conversation-session.ts`、`src/long-context.ts`、`src/search-tool.ts`、`src/task-scheduler.ts`、`src/topic-classifier.ts`、`src/topic-projects.ts`、`src/diary-idle.ts`、`src/diary-tools.ts`、`src/heartbeat.ts`、`src/notification-tools.ts` 以及旧包 `packages/kolorbot-conversation`、`packages/kolorbot-memory` 已删除；`src/schedule-store.ts`、`schedule-tools.ts`、`trigger-scheduler.ts`、`code-task-runner.ts` 已移为 `inner/plupins/schedule/` 插件模块，其单测在插件目录运行。`kolorcode-web` 包入口只导出新核心/活跃 API；通知/定时功能由内置插件与 `core.e2e.test.ts` 覆盖。
 
 ## 运行
 
 ```powershell
-pnpm --filter kolocore-web typecheck
-pnpm --filter kolocore-web test
+pnpm --filter kolorcode-web typecheck
+pnpm --filter kolorcode-web test
 pnpm web
 ```
 

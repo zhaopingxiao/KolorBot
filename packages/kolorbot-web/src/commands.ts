@@ -48,7 +48,7 @@ export function parseCommandLine(argv: readonly string[]): CommandOptions {
 
 export function commandUsage(): string {
   return [
-    'Usage: kolocore run web [options]',
+    'Usage: kolorcode run web [options]',
     '',
     'Web options:',
     '  --host <host>   listen address (default 127.0.0.1)',

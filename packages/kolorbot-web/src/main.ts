@@ -2,7 +2,7 @@ import { CliError } from './cli.js';
 import { commandUsage, parseCommandLine, type CommandOptions } from './commands.js';
 import { parsePort, resolveCoreConfig } from './core-config.js';
 import { chooseServerPort, FALLBACK_PORT } from './port.js';
-import { createKolorCoreServer, type KolorCoreServer } from './core-server.js';
+import { createKolorCodeServer, type KolorCodeServer } from './core-server.js';
 
 /** Run the CLI once. Exported so the SEA entry can call it without top-level await. */
 export async function runCli(argv: readonly string[] = process.argv.slice(2)): Promise<void> {
@@ -43,7 +43,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
       }
     }
 
-    const app = await createKolorCoreServer({
+    const app = await createKolorCodeServer({
       ...(options.host === undefined ? {} : { host: options.host }),
       ...(port === undefined ? {} : { port }),
     });
@@ -52,15 +52,15 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
       await app.close();
     });
   } catch (error) {
-    console.error('failed to start KolorCore:', describe(error));
+    console.error('failed to start KolorCode:', describe(error));
     process.exitCode = 1;
   }
 }
 
-function logWeb(app: KolorCoreServer): void {
+function logWeb(app: KolorCodeServer): void {
   const host = app.config.host;
   const displayHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
-  console.log(`KolorCore web  http://${formatHost(displayHost)}:${app.port}`);
+  console.log(`KolorCode web  http://${formatHost(displayHost)}:${app.port}`);
   console.log(`listen        ${formatHost(host)}:${app.port}`);
   const active = app.providers.activeView({
     apiUrl: app.config.apiUrl,

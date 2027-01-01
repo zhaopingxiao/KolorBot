@@ -14,10 +14,10 @@ export function activate(api) {
     let runtime = runtimes.get(workspace.id);
     if (runtime !== undefined) return runtime;
     const store = new ScheduleStore(
-      join(workspace.path, '.kolorcore', 'plupins', api.plupinId, 'schedules.db'),
+      join(workspace.path, '.kolorcode', 'plupins', api.plupinId, 'schedules.db'),
     );
     try {
-      store.importLegacyFrom(join(workspace.path, '.kolorcore', 'chats.db'));
+      store.importLegacyFrom(join(workspace.path, '.kolorcode', 'chats.db'));
     } catch (error) {
       store.close();
       throw error;

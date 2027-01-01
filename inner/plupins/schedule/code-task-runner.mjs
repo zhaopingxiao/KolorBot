@@ -21,7 +21,7 @@ export function runCodeTask(input, options = {}) {
         let aborted = false;
         // Keep the synthetic module directly under the workspace so relative
         // require('./helper.js') and __dirname match what the AI code expects.
-    const filename = resolve(join(input.workspace, `.kolorcore-code-${input.taskId}.cjs`));
+    const filename = resolve(join(input.workspace, `.kolorcode-code-${input.taskId}.cjs`));
         const worker = new Worker(CODE_WORKER_SOURCE, {
             eval: true,
             name: `schedule-code-${input.taskId}`,

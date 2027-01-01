@@ -79,7 +79,7 @@ interface TurnState {
 }
 
 /**
- * The KolorCore agent loop.
+ * The KolorCode agent loop.
  *
  * One `run()` is one turn: the loop asks the model for a completion, streams
  * the text, dispatches any tool calls (parallel where allowed), appends every

@@ -251,7 +251,7 @@ export class ScheduleStore {
         return Number(result.changes);
     }
     /**
-     * One-time import from the old core table in `<workspace>/.kolorcore/chats.db`.
+     * One-time import from the old core table in `<workspace>/.kolorcode/chats.db`.
      * The old table is left intact. A marker in schedule_meta makes this
      * idempotent even if the user later deletes every migrated task.
      */

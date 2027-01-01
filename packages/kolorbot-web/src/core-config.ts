@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { resolveKolorHome } from './home.js';
 
 /**
- * Application-level configuration for KolorCore.
+ * Application-level configuration for KolorCode.
  *
  * There is deliberately no active workspace or chat here: workspaces are
  * selected by the user and registered in `<home>/workspaces.json`. Only
@@ -14,14 +14,14 @@ import { resolveKolorHome } from './home.js';
 export interface CoreConfig {
   host: string;
   port: number;
-  /** KolorCore home (`$KOLORCORE_HOME`, legacy `$KOLOR_HOME`, or `~/.kolorcore`). */
+  /** KolorCode home (`$KOLORCODE_HOME`, legacy `$KOLORCORE_HOME` / `$KOLOR_HOME`, or `~/.kolorcode`). */
   home: string;
   /** Process-wide data such as providers.json and user skills. */
   stateDir: string;
   workspaceRegistryPath: string;
   userSkillsDir: string;
   builtinSkillsDir: string;
-  /** User-installed server plugins: `~/.kolorcore/plupins`. */
+  /** User-installed server plugins: `~/.kolorcode/plupins`. */
   userPlupinsDir: string;
   builtinPlupinsDir: string;
   apiUrl: string;

@@ -3,7 +3,7 @@
  *
  * @example
  * ```ts
- * import { KolorAgent, defineTool } from 'kolocore-agent-loop';
+ * import { KolorAgent, defineTool } from 'kolorcode-agent-loop';
  *
  * const agent = await KolorAgent.create({
  *   apiUrl: 'https://api.deepseek.com',

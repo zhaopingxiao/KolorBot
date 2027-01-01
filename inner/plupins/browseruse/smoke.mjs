@@ -9,7 +9,7 @@ const PORT = process.env.BROWSERUSE_VIEW_PORT || '9223';
 try {
   await fetch(`http://127.0.0.1:${PORT}/`, { signal: AbortSignal.timeout(1200) });
   console.log(
-    `port ${PORT} is already serving a live view (leftover server or a running KolorCore session); ` +
+    `port ${PORT} is already serving a live view (leftover server or a running KolorCode session); ` +
       'stop it first, then rerun the smoke test.',
   );
   process.exit(1);

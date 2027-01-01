@@ -1,6 +1,6 @@
-export { createKolorCoreServer } from './core-server.js';
+export { createKolorCodeServer } from './core-server.js';
 export { runCli } from './main.js';
-export type { KolorCoreOptions, KolorCoreServer } from './core-server.js';
+export type { KolorCodeOptions, KolorCodeServer } from './core-server.js';
 export { resolveCoreConfig } from './core-config.js';
 export type { CoreConfig, CoreConfigOverrides } from './core-config.js';
 export { resolveKolorHome } from './home.js';
@@ -31,6 +31,7 @@ export type {
 export {
   WorkspaceRegistry,
   WorkspaceChatStore,
+  migrateLegacyWorkspaceData,
   workspaceDbPath,
 } from './workspace-store.js';
 export type {

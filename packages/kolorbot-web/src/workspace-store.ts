@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  cpSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -11,9 +12,9 @@ import {
 } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { AgentMessage } from 'kolocore-agent-loop';
+import type { AgentMessage } from 'kolorcode-agent-loop';
 
-/** A directory the user registered as a KolorCore workspace. */
+/** A directory the user registered as a KolorCode workspace. */
 export interface WorkspaceInfo {
   id: string;
   name: string;
@@ -44,41 +45,56 @@ export interface StoredChatMessage {
   createdAt: string;
 }
 
-/** `<workspace>/.kolorcore/chats.db` — all chats of one workspace live here. */
+/** `<workspace>/.kolorcode/chats.db` — all chats of one workspace live here. */
 export function workspaceDbPath(workspace: string): string {
-  return join(workspace, '.kolorcore', 'chats.db');
+  return join(workspace, '.kolorcode', 'chats.db');
 }
 
 /**
- * Move the first-version `.kolorbot/chats.db` into the new `.kolorcore`
- * directory once, so upgrading does not hide existing chats. The old
- * directory belongs to this app only; if the new directory already exists
- * the database files are copied without overwriting anything.
+ * Move the previous `.kolorcore/chats.db` (KolorCore) or the older
+ * `.kolorbot/chats.db` into `.kolorcode` once, so renaming the product never
+ * hides existing chats. If the new directory already exists, database and
+ * plugin files are copied without overwriting anything.
  */
-function migrateLegacyWorkspaceData(workspace: string): void {
-  const legacyDir = join(workspace, '.kolorbot');
-  const legacyDb = join(legacyDir, 'chats.db');
-  const currentDir = join(workspace, '.kolorcore');
+export function migrateLegacyWorkspaceData(workspace: string): void {
+  const currentDir = join(workspace, '.kolorcode');
   const currentDb = join(currentDir, 'chats.db');
-  if (existsSync(currentDb) || !existsSync(legacyDb)) return;
-  if (!existsSync(currentDir)) {
-    try {
-      renameSync(legacyDir, currentDir);
-      return;
-    } catch {
-      // Fall through to a byte-for-byte copy when the directory cannot move.
+  if (existsSync(currentDb)) return;
+  for (const legacyName of ['.kolorcore', '.kolorbot']) {
+    const legacyDir = join(workspace, legacyName);
+    const legacyDb = join(legacyDir, 'chats.db');
+    if (!existsSync(legacyDb)) continue;
+    if (!existsSync(currentDir)) {
+      try {
+        renameSync(legacyDir, currentDir);
+        return;
+      } catch {
+        // Fall through to a byte-for-byte copy when the directory cannot move.
+      }
     }
-  }
-  mkdirSync(currentDir, { recursive: true });
-  for (const suffix of ['', '-wal', '-shm']) {
-    if (existsSync(`${legacyDb}${suffix}`)) {
-      copyFileSync(`${legacyDb}${suffix}`, `${currentDb}${suffix}`);
+    mkdirSync(currentDir, { recursive: true });
+    for (const suffix of ['', '-wal', '-shm']) {
+      const target = `${currentDb}${suffix}`;
+      if (existsSync(`${legacyDb}${suffix}`) && !existsSync(target)) {
+        copyFileSync(`${legacyDb}${suffix}`, target);
+      }
     }
+    const legacyPlupins = join(legacyDir, 'plupins');
+    const currentPlupins = join(currentDir, 'plupins');
+    if (existsSync(legacyPlupins)) {
+      mkdirSync(currentPlupins, { recursive: true });
+      cpSync(legacyPlupins, currentPlupins, {
+        recursive: true,
+        force: false,
+        errorOnExist: false,
+      });
+    }
+    return;
   }
 }
 
 /**
- * Registry of user-selected workspaces. It lives under KolorCore's home
+ * Registry of user-selected workspaces. It lives under KolorCode's home
  * directory, never inside a workspace. Deleting a registration never deletes
  * the directory or its `.kolorbot` data.
  */
