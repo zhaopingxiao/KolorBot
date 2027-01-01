@@ -10,8 +10,8 @@ import { workspaceDbPath } from '../src/workspace-store.js';
 import { finish, readSse, startMockModelServer, textDelta, toolCall } from './helpers/mock-model.js';
 
 const BUILTIN_PLUPINS_CANDIDATES = [
-  fileURLToPath(new URL('../../../../inner/plupins/', import.meta.url)),
-  fileURLToPath(new URL('../../../inner/plupins/', import.meta.url)),
+  fileURLToPath(new URL('../../../../envir/plupins/', import.meta.url)),
+  fileURLToPath(new URL('../../../envir/plupins/', import.meta.url)),
 ];
 const BUILTIN_PLUPINS_DIR =
   BUILTIN_PLUPINS_CANDIDATES.find((path) => existsSync(path)) ?? BUILTIN_PLUPINS_CANDIDATES[0]!;

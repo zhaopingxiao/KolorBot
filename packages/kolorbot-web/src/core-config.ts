@@ -92,16 +92,16 @@ function findBuiltinPlupinsDir(): string {
 }
 
 function findBuiltinDirectory(name: string): string {
-  const candidates = [
-    new URL(`../../../inner/${name}/`, import.meta.url),
-    new URL(`../../../../inner/${name}/`, import.meta.url),
-    new URL(`../../inner/${name}/`, import.meta.url),
+  const envirRoots = [
+    new URL('../../../envir/', import.meta.url),
+    new URL('../../../../envir/', import.meta.url),
+    new URL('../../envir/', import.meta.url),
   ];
-  for (const candidate of candidates) {
-    const path = fileURLToPath(candidate).replace(/[\\/]+$/, '');
-    if (existsSync(path)) return path;
+  for (const candidate of envirRoots) {
+    const root = fileURLToPath(candidate).replace(/[\\/]+$/, '');
+    if (existsSync(root)) return join(root, name);
   }
-  return fileURLToPath(candidates[0] as URL).replace(/[\\/]+$/, '');
+  return join(fileURLToPath(envirRoots[0] as URL), name);
 }
 
 function nonEmpty(value: string | undefined): string | undefined {

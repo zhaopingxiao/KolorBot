@@ -44,7 +44,7 @@ const single = new SkillsRegistry();
 const registry = new SkillsRegistry({
   roots: [
     { source: 'user', path: 'C:/Users/me/.kolorcode/agent/skills' },
-    { source: 'builtin', path: 'D:/code/kolorbot/inner/skills' },
+    { source: 'builtin', path: 'D:/code/kolorbot/envir/skills' },
   ],
   env,
 });
@@ -67,11 +67,11 @@ formatSkillsBlock(registry.list()); // <system-skills>id - description...</syste
 
 ## 当前 Web 实际如何加载
 
-- 只构建两个根：**user** = `<stateDir>/skills`（`KOLOR_USER_SKILLS_DIR` 可覆盖，默认 `~/.kolorcode/agent/skills`）；**builtin** = 仓库 `inner/skills`（`KOLOR_BUILTIN_SKILLS_DIR` 可覆盖；发布版是 `runtime/inner/skills`）。同 id 用户技能覆盖内置。
+- 只构建两个根：**user** = `<stateDir>/skills`（`KOLOR_USER_SKILLS_DIR` 可覆盖，默认 `~/.kolorcode/agent/skills`）；**builtin** = 仓库 `envir/skills`（`KOLOR_BUILTIN_SKILLS_DIR` 可覆盖；发布版是 `runtime/envir/skills`；当前没有内置技能）。同 id 用户技能覆盖内置。
 - 不再加载 `~/.agents/skills`、`<home>/skills`（旧的“Kolorbot Skill”区）或 `kolor.json` MCP；旧 `config.skillsDir`、`config.kolorbotSkillsDir` 字段与 `KOLOR_KOLORBOT_SKILLS_DIR` 读取已删除，server 只注册 user + builtin 两个根。
 - `/api/skills` 只返回一个显示 category：`{id:'agent',label:'Agent Skill',sources:['user','builtin']}`，列出两个 roots 及合并后的 count。
 - 本包只负责技能说明的发现/解析；服务器端的 do 能力已从技能中拆分并改名为 **plupin**，由 `kolorcode-web` 的 `src/plupins.ts` 独立从 `~/.kolorcode/plupins` 加载。技能目录中的旧 `do.mjs` 不再被读取，也不出现在技能详情/设置中。
-- 内置 [`inner/skills/browseruse`](../../inner/skills/browseruse) 现在只剩 `SKILL.md` 使用说明；其可执行插件位于 [`inner/plupins/browseruse`](../../inner/plupins/browseruse)，工具名 `browseruse_plupin`，设置页/资源由 plupin 体系提供。
+- 当前没有内置技能；BrowserUse 只以内置插件形式保留在 [`envir/plupins/browseruse`](../../envir/plupins/browseruse)，工具名 `browseruse_plupin`，设置页/资源由 plupin 体系提供。
 
 ## 测试
 

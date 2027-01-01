@@ -78,25 +78,25 @@ pnpm web -- --host 127.0.0.1 --port 3399
 | 进程入口与 HTTP 服务 | `packages/kolorbot-web/src/core-server.ts`、`main.ts` | 配置解析、API、SSE、工作区运行时、工具装配、静态页面 |
 | 工作区与会话存储 | `packages/kolorbot-web/src/workspace-store.ts` | 登记表 `workspaces.json`、`chats.db`、消息/压缩字段与迁移 |
 | 会话运行 | `packages/kolorbot-web/src/agent-pool.ts`、`runs.ts` | 每个会话的 Agent 池、运行锁、事件缓冲与取消 |
-| 定时触发（内置插件） | `inner/plupins/schedule/` | 四种任务类型、独立 SQLite、六个 `schedule_*` 工具、调度器与代码条件检查 |
+| 定时触发（内置插件） | `envir/plupins/schedule/` | 四种任务类型、独立 SQLite、六个 `schedule_*` 工具、调度器与代码条件检查 |
 | 模型与提供商 | `providers.ts`、`model-catalog.ts` | 提供商存储、协议、模型发现与 active 选择 |
 | Agent 主循环 | `packages/kolorbot-agent-loop/` | 模型客户端、工具调度、上下文、KolorFrame、后台 bash、MCP |
 | Web 界面 | `packages/kolorbot-web/public/` | 工作区/会话、聊天、技能与插件、模型；定时/通知等页面动态挂载自插件清单 |
-| 技能与插件 | `packages/kolorbot-skills/`、`packages/kolorbot-web/src/plupins.ts`、`inner/` | SKILL.md 发现、独立 plupin 运行时与内置内容 |
+| 技能与插件 | `packages/kolorbot-skills/`、`packages/kolorbot-web/src/plupins.ts`、`envir/` | SKILL.md 发现、独立 plupin 运行时与内置内容 |
 
 ## 技能与插件
 
 ### 技能（Skill）
 
-- **技能是说明文档**，不是可执行插件：用户技能放在 `~/.kolorcode/agent/skills/<id>/SKILL.md`，内置技能在仓库 `inner/skills/`。技能目录名是 id，同 id 时用户技能覆盖内置技能。
+- **技能是说明文档**，不是可执行插件：用户技能放在 `~/.kolorcode/agent/skills/<id>/SKILL.md`；内置环境为仓库 `envir/`，其中 `envir/skills/` 是预留的内置技能根（当前没有内置技能）。技能目录名是 id，同 id 时用户技能覆盖内置技能。
 - `SKILL.md` 使用 Claude Skills 风格的 frontmatter（至少包含 `name` 和 `description`），正文是给 Agent 的完整说明；可以有参考文件、脚本等辅助文件。支持 YAML 子集：顶层标量、引号简单转义、`|` / `>` 块和缩进续行。
-- 技能列表会以 `<system-skills>` 注入会话上下文（每轮有效，不写入数据库），Agent 还可通过内置 `skills` 工具按 id 读取完整 `SKILL.md` 和文件列表。默认没有内置 PDF 等知识包；内置的 [`inner/skills/browseruse`](inner/skills/browseruse/SKILL.md) 是 BrowserUse 的使用说明。
+- 技能列表会以 `<system-skills>` 注入会话上下文（每轮有效，不写入数据库），Agent 还可通过内置 `skills` 工具按 id 读取完整 `SKILL.md` 和文件列表。默认没有内置 PDF 等知识包；当前也没有任何内置技能，BrowserUse 只以内置插件形式提供。
 - **技能不再包含 do 能力**：旧技能目录下的 `do.mjs` 会被忽略，不会出现在 `/api/skills`，也不会被工具加载。技能可以有可选的 `code/index.js` 浏览器 UI 扩展（由 Web 的 `/api/skill-code` 读取，仍属于技能体系）。
 - 设置齿轮 → **技能与插件** → **技能** 分页只列出 `SKILL.md` 技能及其详情，不再显示 Do 徽标或设置齿轮。
 
 ### 插件（plupin）
 
-- 服务器端插件叫 **plupin**（原来的 do 的替代者），它和技能完全独立：用户插件在 `~/.kolorcode/plupins/<id>/plupin.mjs`，内置插件在 `inner/plupins/<id>/plupin.mjs`；同 id 时用户插件覆盖内置插件。技能目录不会被扫描为插件。
+- 服务器端插件叫 **plupin**（原来的 do 的替代者），它和技能完全独立：用户插件在 `~/.kolorcode/plupins/<id>/plupin.mjs`，内置插件在 `envir/plupins/<id>/plupin.mjs`；同 id 时用户插件覆盖内置插件。技能目录不会被扫描为插件。
 - 每个插件目录是一个受信任的 Node.js 模块，可导出 `name`、`description` 和 `activate(api)`；也可以导出 `commands` map 或 default 导入函数。`api` 可以：
   - 用 `command` / `registerCommand` 注册命令，自动获得 `<id>_plupin({command,args})` 工具；
   - 用 `tool` / `registerTool` 注册原生命名的工具（例如通知插件的 `send_notification`，BrowserUse 使用命令型 `browseruse_plupin`）；
@@ -104,9 +104,9 @@ pnpm web -- --host 127.0.0.1 --port 3399
   - 用 `host.workspace(id)` / `host.workspaceForChat(chatId)` 定位工作区，用 `host.workspaces()` 与 `host.onEvent(...)` 管理跨工作区后台任务，用 `host.deliverNotice(...)` 向会话投递系统通知，用 `api.httpError(status, message)` 从插件路由返回 4xx/5xx；用 `onDispose` 清理资源。
 - 插件可以带自己的 `client.js`（导出 `mount(context)` 的浏览器 ES 模块）、CSS、图标和文件，通过 `/plupin-ui/<id>/*` 提供；前端从 `GET /api/plupin-ui` 取得 sidebar/pages 清单后动态挂载。通知插件正是这样把「通知」加到定时下面并显示自己的工作区通知收件箱。
 - 内置插件：
-  - **BrowserUse** — [`inner/plupins/browseruse/`](inner/plupins/browseruse/plupin.mjs)：无头 Edge 真实浏览器、实时画面、快照、点击、输入、JS、WebMCP；工具 `browseruse_plupin`。对应使用说明在 `inner/skills/browseruse/SKILL.md`。
-  - **定时** — [`inner/plupins/schedule/`](inner/plupins/schedule/plupin.mjs)：通过插件 API 注册「定时」侧栏/页面、`schedule_create/list/get/update/complete/delete` 原生工具和 `/api/plupin-app/schedule/schedules*` 路由；调度器在插件内为每个工作区运行，到期用 `host.deliverNotice` 把 `task` 通知送回所属会话。数据在插件自己的 SQLite 中，旧内置表会一次性迁移。
-  - **通知** — [`inner/plupins/notifications/`](inner/plupins/notifications/plupin.mjs)：注册原生 `send_notification` 工具、通知页面及 `/api/plupin-app/notifications/notifications*` 路由，通知保存在工作区插件 JSON 中。
+  - **BrowserUse** — [`envir/plupins/browseruse/`](envir/plupins/browseruse/plupin.mjs)：无头 Edge 真实浏览器、实时画面、快照、点击、输入、JS、WebMCP；工具 `browseruse_plupin`。BrowserUse 仅作为插件保留，不再是内置技能。
+  - **定时** — [`envir/plupins/schedule/`](envir/plupins/schedule/plupin.mjs)：通过插件 API 注册「定时」侧栏/页面、`schedule_create/list/get/update/complete/delete` 原生工具和 `/api/plupin-app/schedule/schedules*` 路由；调度器在插件内为每个工作区运行，到期用 `host.deliverNotice` 把 `task` 通知送回所属会话。数据在插件自己的 SQLite 中，旧内置表会一次性迁移。
+  - **通知** — [`envir/plupins/notifications/`](envir/plupins/notifications/plupin.mjs)：注册原生 `send_notification` 工具、通知页面及 `/api/plupin-app/notifications/notifications*` 路由，通知保存在工作区插件 JSON 中。
 - 设置齿轮 → **技能与插件** → **插件** 分页列出已加载插件、命令、原生工具、内置标记与设置齿轮。全局 **模型** 页在齿轮菜单的另一项。
 - 插件是本地受信任代码，没有沙箱或签名校验；新装/修改插件需要重启服务，新插件页面需要刷新页面。
 

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
+import { resolveCoreConfig } from '../src/core-config.js';
 import { resolveKolorHome } from '../src/home.js';
 import { migrateLegacyWorkspaceData, workspaceDbPath } from '../src/workspace-store.js';
 
@@ -58,5 +59,25 @@ test('workspace migration merges legacy db and plugin data into an existing .kol
     assert.equal(workspaceDbPath(workspace), join(currentDir, 'chats.db'));
   } finally {
     rmSync(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
+test('built-in environment is envir with only the three built-in plupins and no built-in skill', () => {
+  const home = mkdtempSync(join(tmpdir(), 'kolorcode-builtin-env-'));
+  try {
+    const config = resolveCoreConfig({}, { KOLORCODE_HOME: home });
+    assert.equal(basename(config.builtinPlupinsDir), 'plupins');
+    assert.equal(basename(dirname(config.builtinPlupinsDir)), 'envir');
+    assert.deepEqual(readdirSync(config.builtinPlupinsDir).sort(), [
+      'browseruse',
+      'notifications',
+      'schedule',
+    ]);
+    assert.equal(basename(config.builtinSkillsDir), 'skills');
+    assert.equal(basename(dirname(config.builtinSkillsDir)), 'envir');
+    assert.equal(config.builtinSkillsDir, join(dirname(config.builtinPlupinsDir), 'skills'));
+    assert.equal(existsSync(config.builtinSkillsDir), false);
+  } finally {
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });

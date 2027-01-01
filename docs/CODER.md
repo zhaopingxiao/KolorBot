@@ -12,15 +12,14 @@
 | `packages/kolorbot-web/src/core-config.ts` / `home.ts` | 进程配置、默认根目录、旧 home 迁移 |
 | `packages/kolorbot-web/src/workspace-store.ts` | `WorkspaceRegistry`、`WorkspaceChatStore`、`workspaceDbPath`、迁移 |
 | `packages/kolorbot-web/src/agent-pool.ts` / `runs.ts` | 每会话 Agent 池、RunBroker（运行锁、事件缓冲、取消） |
-| `inner/plupins/schedule/` | 内置定时插件：`plupin.mjs`、`schedule-store.mjs`、`schedule-tools.mjs`、`trigger-scheduler.mjs`、`code-task-runner.mjs`、`client.js`、`style.css`、图标与插件测试 |
+| `envir/plupins/schedule/` | 内置定时插件：`plupin.mjs`、`schedule-store.mjs`、`schedule-tools.mjs`、`trigger-scheduler.mjs`、`code-task-runner.mjs`、`client.js`、`style.css`、图标与插件测试 |
 | `packages/kolorbot-web/src/providers.ts` / `model-catalog.ts` | 提供商存储、协议/厂商预设、模型发现 |
 | `packages/kolorbot-web/src/plupins.ts` | 独立 plupin 加载器与扩展 API |
 | `packages/kolorbot-web/src/index.ts` | Web 包公开导出 |
 | `packages/kolorbot-web/public/` | 无框架 Web UI：`index.html`、`app.js`、`styles.css`、静态图标 |
 | `packages/kolorbot-agent-loop/` | 可独立使用的 Agent 库：模型客户端、工具、KolorFrame、MCP |
 | `packages/kolorbot-skills/` | `SKILL.md` 解析与技能发现注册表 |
-| `inner/skills/` | 内置技能说明（当前为 BrowserUse 的 `SKILL.md`） |
-| `inner/plupins/` | 内置插件：`browseruse/`、`notifications/`、`schedule/` |
+| `envir/` | 内置环境根：`plupins/` 放随程序提供的插件（`browseruse/`、`notifications/`、`schedule/`）；`skills/` 是预留内置技能根，当前没有内置技能 |
 | `docs/` | 图片与本文档 |
 
 启动顺序：
@@ -47,13 +46,13 @@
 | `stateDir` | `<home>/agent` | 全局设置目录 |
 | `workspaceRegistryPath` | `<home>/workspaces.json` | 工作区登记表 |
 | `userSkillsDir` | `KOLOR_USER_SKILLS_DIR` / `<home>/agent/skills` | 用户技能根 |
-| `builtinSkillsDir` | `KOLOR_BUILTIN_SKILLS_DIR` / 仓库 `inner/skills` | 内置技能根 |
+| `builtinSkillsDir` | `KOLOR_BUILTIN_SKILLS_DIR` / 仓库 `envir/skills`（当前不存在，无内置技能） | 预留内置技能根 |
 | `userPlupinsDir` | `KOLOR_PLUPINS_DIR` / `<home>/plupins` | 用户插件根 |
-| `builtinPlupinsDir` | `KOLOR_BUILTIN_PLUPINS_DIR` / 仓库 `inner/plupins` | 内置插件根 |
+| `builtinPlupinsDir` | `KOLOR_BUILTIN_PLUPINS_DIR` / 仓库 `envir/plupins` | 内置插件根 |
 | `apiUrl` / `apiModelName` | `KOLOR_API_URL` / `KOLOR_API_MODEL` | 无可用 provider 时的环境模型回退 |
 | `apiKey` | `KOLOR_API_KEY`，否则 `DEEPSEEK_API_KEY` | 回退 API Key |
 
-- `findBuiltinDirectory(name)` 按编译前后位置尝试 `../../../inner/<name>`、`../../../../inner/<name>`、`../../inner/<name>`。
+- `findBuiltinDirectory(name)` 按编译前后位置定位存在的 `envir/` 根目录（`../../../envir/`、`../../../../envir/`、`../../envir/`），再拼上 `name`；所以 `envir/skills` 不存在时仍会指向仓库正确的 `envir/skills` 预留路径。
 - `home.ts::resolveKolorHome(env, homeDirectory?)`：新默认 `~/.kolorcode` 不存在时，按顺序找旧 `~/.kolorcore`（上一名称）、更早的 `~/.kolorbot`，尝试把整个旧目录 rename 到新目录；失败则 `cpSync` 递归复制；都失败返回旧路径。显式设置 `KOLORCODE_HOME`/`KOLORCORE_HOME`/`KOLOR_HOME` 时直接使用该路径不迁移。第二个参数仅用于测试隔离。
 - `skills` 加载时使用的环境是 `{...process.env, DEEPSEEK_API_KEY, KOLOR_API_KEY}`（后两者来自 `config.apiKey`），插件 `api.env` 也拿到它。
 - CLI：`kolorcode-web [--host h] [--port p]` 或 `kolorcode run web ...`；`--help/-h`。未知参数/非法端口报错。
@@ -141,12 +140,12 @@ Web 每轮的上下文与执行：
 - `GET /api/conversation` 返回的 `conversation.messages` 是边界后的可见消息；`compactedSummary/compactedAt/compactedMessageCount` 供摘要卡使用。后续模型上下文用摘要替代边界前原文。
 - 自动摘要不存在；`/clear`、`POST /api/clear`、`clearChat` 已移除。SQLite rowid 边界不要 VACUUM（会重排 rowid）。
 
-## 6. 定时触发（内置 `inner/plupins/schedule` 插件）
+## 6. 定时触发（内置 `envir/plupins/schedule` 插件）
 
 核心的 `schedule-store.ts` / `schedule-tools.ts` / `trigger-scheduler.ts` / `code-task-runner.ts` 已移出并改写成插件目录下的普通 ESM：
 
 ```text
-inner/plupins/schedule/
+envir/plupins/schedule/
 ├── plupin.mjs              # activate(api)：工具/路由/侧栏/页面/生命周期
 ├── schedule-store.mjs      # SQLite ScheduleStore + 旧表迁移
 ├── schedule-tools.mjs      # 6 个 schedule_* 工具（原生 ToolDefinition）
@@ -178,7 +177,7 @@ inner/plupins/schedule/
 - **界面**：`client.js::mount(ctx)` 创建 page-lead、`.notice-toolbar`、`#schedule-list`，动态注入 `/plupin-ui/schedule/style.css`；`ctx.api` 调插件路由，`ctx.getChats()` 用会话名显示归属；暂停/继续/删除按钮会调对应插件路由并刷新。页面 id 仍为 `schedule`，`notifications` 插件的 side bar `after:'schedule'` 依赖该 id。
 ## 7. 技能（Skills）
 
-目录格式（用户 `~/.kolorcode/agent/skills/<id>/`，内置 `inner/skills/<id>/`）：
+目录格式（用户 `~/.kolorcode/agent/skills/<id>/`；内置根 `envir/skills/<id>/` 当前没有条目）：
 
 ```text
 <id>/
@@ -213,7 +212,7 @@ inner/plupins/schedule/
 
 ### 8.1 加载、优先级与目录
 
-- 根：用户 `config.userPlupinsDir`（默认 `~/.kolorcode/plupins`），内置 `config.builtinPlupinsDir`（默认 `inner/plupins`）；顺序 user→builtin，同 id 用户覆盖内置（且不会 import 被覆盖的内置模块）。
+- 根：用户 `config.userPlupinsDir`（默认 `~/.kolorcode/plupins`），内置 `config.builtinPlupinsDir`（默认 `envir/plupins`）；顺序 user→builtin，同 id 用户覆盖内置（且不会 import 被覆盖的内置模块）。
 - 每个 `<root>/<id>/plupin.mjs` 是一个插件；不扫描 `.` 开头的目录，缺入口文件的目录跳过；加载异常记 logger 并继续其他插件。
 - 模块用 `pathToFileURL(entry).href + '?v=' + Date.now()` 动态 import。模块可导出 `name`(缺省 id)、`description`、`activate(api)`（或 default 函数）、`commands: {name: handler}`。需要 `commands/settings/tools/sidebar/pages/routes` 至少一项才注册成功。
 - 用户插件/内置插件是受信任 Node 代码，无沙箱；装/改后重启。`Plupins` 的公开对象随 server 返回，可编程调用/测试。
@@ -333,7 +332,7 @@ class PlupinHttpError extends Error { readonly status: number }
 
 ### 8.5 插件开发步骤
 
-1. 在 `~/.kolorcode/plupins/<id>/` 建目录和 `plupin.mjs`（或放到 `inner/plupins/<id>/` 作为内置；测试时可用 `KOLOR_PLUPINS_DIR`/`config.userPlupinsDir` 指到临时根）。
+1. 在 `~/.kolorcode/plupins/<id>/` 建目录和 `plupin.mjs`（或放到 `envir/plupins/<id>/` 作为内置；测试时可用 `KOLOR_PLUPINS_DIR`/`config.userPlupinsDir` 指到临时根）。
 2. `plupin.mjs` 导出 `name`/`description` 并实现 `activate(api)`。最小命令型插件：
 
 ```js
@@ -354,13 +353,13 @@ export function activate(api) {
 
 ### 8.6 内置 BrowserUse 插件
 
-- 位置 `inner/plupins/browseruse/`：`plupin.mjs`、`server.mjs`、`smoke.mjs`、`package*.json`、`.gitignore`、`node_modules/`（安装 `playwright-core`，忽略）、`shots/`（忽略）。技能目录只剩 `inner/skills/browseruse/SKILL.md` 使用说明。
+- 位置 `envir/plupins/browseruse/`：`plupin.mjs`、`server.mjs`、`smoke.mjs`、`package*.json`、`.gitignore`、`node_modules/`（安装 `playwright-core`，忽略）、`shots/`（忽略）。BrowserUse **只作为插件保留**，没有对应的内置 `SKILL.md`；`envir/skills/` 当前没有内置技能。
 - `plupin.mjs` 导出 name `BrowserUse`、description；`activate` 通过 `api.command` 注册 `open/snapshot/click/type/press/evaluate/webmcp_list/webmcp_call`，所以工具是 `browseruse_plupin({command,args})`；还注册 `api.settings`（截图资产 URL `/api/plupin-assets/browseruse/shots/...`、实时预览 link、clean）与 `api.onDispose(closeResources)`。
-- 运行时位于插件目录内部（`server.mjs` 用自身目录的 `shots/`），使用系统 Edge `channel:'msedge'`，默认实时画面端口 `BROWSERUSE_VIEW_PORT=9223`；`BROWSERUSE_HEADLESS=false` 可显示真实窗口。`SKILL.md` 是使用说明，不是插件入口。
+- 运行时位于插件目录内部（`server.mjs` 用自身目录的 `shots/`），使用系统 Edge `channel:'msedge'`，默认实时画面端口 `BROWSERUSE_VIEW_PORT=9223`；`BROWSERUSE_HEADLESS=false` 可显示真实窗口。BrowserUse 的功能全部由插件入口 `plupin.mjs` 与同目录运行时提供。
 
 ### 8.7 内置通知插件
 
-`inner/plupins/notifications/`：
+`envir/plupins/notifications/`：
 
 - `plupin.mjs`：`name='通知'`、`description`；`api.sidebar`（`after:'schedule'`, `order:20`）、`api.page`（`id:'notifications'`, `title:'通知'`, `subtitle:'工作区通知收件箱'`, `script:'client.js'`）、`api.tool` 原生 `send_notification`、`api.route` 列表/删除/清空。
 - 通知 JSON：`<workspace>/.kolorcode/plupins/notifications/notifications.json` 是数组，元素 `{id:'notice_<12hex>', chatId, title?, content, source:'chat', createdAt}`；读取排序 createdAt 倒序并最多 200 条。`send_notification` 的 `inputSchema` 是 `{title?:string, content:string}`，执行时用 `api.host.workspaceForChat(context.agent.id)`，找不到工作区返回 isError。`content` 空校验；写入是 temp file + renameSync。
@@ -370,7 +369,7 @@ export function activate(api) {
 
 ### 8.8 内置定时插件
 
-- 位置 `inner/plupins/schedule/`；`plupin.mjs` 用 `api.sidebar`（id/page `schedule`, order 10，填满核心空的 `.sidebar-nav`）、`api.page`（script `client.js`）、`api.tool` 注册 6 个 `schedule_*` 原生工具，并用 `api.route` 注册 `/api/plupin-app/schedule/schedules*`。
+- 位置 `envir/plupins/schedule/`；`plupin.mjs` 用 `api.sidebar`（id/page `schedule`, order 10，填满核心空的 `.sidebar-nav`）、`api.page`（script `client.js`）、`api.tool` 注册 6 个 `schedule_*` 原生工具，并用 `api.route` 注册 `/api/plupin-app/schedule/schedules*`。
 - 插件自己为每个工作区持有 `ScheduleStore`（`<workspace>/.kolorcode/plupins/schedule/schedules.db`）和 `TriggerScheduler`；启动时用 `api.host.workspaces()` 枚举，`api.host.onEvent` 响应新增/删除/改名/`chat-deleted`，到期用 `api.host.deliverNotice` 发 `task` notice；关闭用 `api.onDispose`。它使用 `api.httpError` 返回 404/409。
 - 数据字段、迁移、四种触发语义、code worker、暂停/恢复和页面 route 详见 §6。核心不再导入 `ScheduleStore`/`createScheduleTools`/`TriggerScheduler`，不创建 `scheduled_tasks` 表，不提供 `/api/schedules*`；旧的 `chats.db.scheduled_tasks` 只作为迁移源。
 - 前端 `index.html` 的 `<nav class="sidebar-nav">` 留空，由 plugin manifest 插入；原静态 `#page-schedule`、`loadTriggerSchedules`、`renderTriggerTask` 与旧任务 CSS 已移出 `app.js`/`styles.css`。定时插件的 `mount` 需要 `ctx.getChats()` 显示任务归属会话名。
@@ -486,7 +485,7 @@ export function activate(api) {
 ### 插件提供的工具
 
 - 任何 plupin 的 `api.command` 命令 → 一个 `<id>_plupin({command,args})` 工具；`api.tool` → 原生命名工具。无插件时这些工具不存在。
-- 内置 BrowserUse：`browseruse_plupin({command,args})`，`command` ∈ `open,snapshot,click,type,press,evaluate,webmcp_list,webmcp_call`；说明与参数约束见 `inner/skills/browseruse/SKILL.md` 与 `inner/plupins/browseruse/plupin.mjs`。
+- 内置 BrowserUse：`browseruse_plupin({command,args})`，`command` ∈ `open,snapshot,click,type,press,evaluate,webmcp_list,webmcp_call`；说明与参数约束见 `envir/plupins/browseruse/plupin.mjs` 与插件命令描述（没有内置 BrowserUse 技能）。
 - 内置通知：`send_notification({title?,content})` → 写当前工作区的通知插件 JSON，返回 `Notification sent [notice_xxx] (chat).`。
 - 内置定时：`schedule_create`、`schedule_list`、`schedule_get`、`schedule_update`、`schedule_complete`、`schedule_delete` → 操作 `<workspace>/.kolorcode/plupins/schedule/schedules.db`，工具包装器按当前 chat 归属读写并刷新插件 scheduler。
 - `ToolDefinition` 由 `kolorcode-agent-loop` 定义并调度（`defineTool`、`ToolRegistry`、`executeToolCalls`）；`context` 见 §4。
@@ -495,7 +494,7 @@ export function activate(api) {
 
 ### 13.1 包导出
 
-- `kolorcode-web`（`packages/kolorbot-web/src/index.ts`）：`createKolorCodeServer`、`runCli`、`resolveCoreConfig`、`resolveKolorHome`、`PlupinHttpError`、`Plupins`、`WorkspaceRegistry`、`WorkspaceChatStore`、`workspaceDbPath`、`migrateLegacyWorkspaceData`、`AgentPool`、`ProviderStore`、`discoverModels`、`modelsEndpoints`、`normalizeBaseUrl`、`CliError`、`cliUsage`、`parseCliArgs`、`commandUsage`、`parseCommandLine`、`VERSION` 及相应 TypeScript 类型（`KolorCodeOptions/KolorCodeServer/CoreConfig/Plupin*`（含 `PlupinHost/PlupinHostEvent/PlupinNoticeInput/PlupinNoticeResult`）、`WorkspaceInfo/ChatInfo/Provider*/ModelTarget/ActiveModelView/...`）。**`ScheduleStore/createScheduleTools/TriggerScheduler/runCodeTask` 等已不再从核心包导出**，它们属于 `inner/plupins/schedule/` 的插件实现。
+- `kolorcode-web`（`packages/kolorbot-web/src/index.ts`）：`createKolorCodeServer`、`runCli`、`resolveCoreConfig`、`resolveKolorHome`、`PlupinHttpError`、`Plupins`、`WorkspaceRegistry`、`WorkspaceChatStore`、`workspaceDbPath`、`migrateLegacyWorkspaceData`、`AgentPool`、`ProviderStore`、`discoverModels`、`modelsEndpoints`、`normalizeBaseUrl`、`CliError`、`cliUsage`、`parseCliArgs`、`commandUsage`、`parseCommandLine`、`VERSION` 及相应 TypeScript 类型（`KolorCodeOptions/KolorCodeServer/CoreConfig/Plupin*`（含 `PlupinHost/PlupinHostEvent/PlupinNoticeInput/PlupinNoticeResult`）、`WorkspaceInfo/ChatInfo/Provider*/ModelTarget/ActiveModelView/...`）。**`ScheduleStore/createScheduleTools/TriggerScheduler/runCodeTask` 等已不再从核心包导出**，它们属于 `envir/plupins/schedule/` 的插件实现。
 - `kolorcode-skills`：`parseSkillMarkdown`、`SkillsRegistry`、`SkillError`、`formatSkillsBlock`、`resolveSkillsRoot`、`SKILL_SOURCE_LABELS` 及 `Skill*` 类型。
 - `kolorcode-agent-loop`：`KolorAgent`、`KolorAgentOptions/KolorFrameOptions/RunOptions`、`validateAgentContext`、`DEFAULT_SYSTEM_PROMPT`、`resolveConfig`、`toChatCompletionsUrl`、`SessionLog`、`defineTool`、`mcpToolName`、`sanitizeToolName`、`ToolRegistry`、`executeToolCalls`、`OpenAiCompatibleClient`、`AnthropicClient`、`parseSseData`、`McpManager`、`BackgroundBashManager`、`FRAME_TOOLS`、`callFrameTool`、`resolveFramePath`、`taskBaseName`、`FrameError`、`BackgroundBashError`、`CLIENT_NAME`、`VERSION`；事件/工具/配置/Frame 类型完整从 `src/index.ts` 再导出。
 - 旧 web 导出（`resolveWebConfig`、Memory/Conversation 等）和旧包 `kolocore-conversation`/`kolocore-memory` 已删除；`packages/kolorbot-*` 只是目录名，当前 npm 包名是 `kolorcode-*`。
@@ -530,7 +529,7 @@ pnpm typecheck
 pnpm test
 ```
 
-当前 **116/116** 测试：`kolorcode-skills` 9、`kolorcode-agent-loop` 63、`kolorcode-web` 44。Web 包含 `test/core.e2e.test.ts` 的 8 个端到端用例、`branding` 的 3 个迁移/环境变量用例，以及 `plupins`（独立加载/命令工具/原生工具/sidebar/page/route/host/技能目录旧 do.mjs 忽略）、`providers`、CLI/port 等单测；`kolorcode-web` 的 `test` 脚本同时运行 `inner/plupins/schedule/test/*.test.mjs` 的 14 个插件单测（schedule-tools、trigger-scheduler、旧表迁移）。测试 helper 自动避开 `fetch` 禁用端口（6000/6566/6665-6669/6697/10080）；restart 测试也通过带重试的 `createTestCore` 选安全端口。
+当前 **117/117** 测试：`kolorcode-skills` 9、`kolorcode-agent-loop` 63、`kolorcode-web` 45。Web 包含 `test/core.e2e.test.ts` 的 8 个端到端用例、`branding` 的 4 个迁移/环境变量/内置 envir 用例，以及 `plupins`（独立加载/命令工具/原生工具/sidebar/page/route/host/技能目录旧 do.mjs 忽略）、`providers`、CLI/port 等单测；`kolorcode-web` 的 `test` 脚本同时运行 `envir/plupins/schedule/test/*.test.mjs` 的 14 个插件单测（schedule-tools、trigger-scheduler、旧表迁移）。测试 helper 自动避开 `fetch` 禁用端口（6000/6566/6665-6669/6697/10080）；restart 测试也通过带重试的 `createTestCore` 选安全端口。
 
 无头 Edge UI 冒烟（`logs/ui-smoke.mjs` 本地脚本，不提交）已验证：无工作区→文件夹选择→改工作区昵称→新会话/消息/重命名→`/compact` 摘要卡→新会话删除→侧栏顺序 `schedule, notifications`（两者均由 `/api/plupin-ui` 动态插入，核心 `<nav class="sidebar-nav">` 为空）→定时插件页动态 mount、显示 0 个任务→通知插件页动态 mount、显示/删除插件 JSON 通知→技能与插件 tabs→插件列表含 BrowserUse、通知（`send_notification`）、定时（6 个 `schedule_*` 工具）→模型页→删除工作区确认目录保留；无 pageerror/console error。
 
