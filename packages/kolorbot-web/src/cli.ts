@@ -1,4 +1,4 @@
-/** Parsed `kolorcode-web` command-line options. */
+/** Parsed `kolorharness-web` command-line options. */
 export interface CliOptions {
   host?: string;
   port?: number;
@@ -45,7 +45,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
 
 export function cliUsage(): string {
   return [
-    'Usage: kolorcode-web [--host <host>] [--port <port>]',
+    'Usage: kolorharness-web [--host <host>] [--port <port>]',
     '',
     '  --host <host>  listen address (default 127.0.0.1; 0.0.0.0 exposes to the LAN)',
     '  --port <port>  listen port (default 3399; 0 picks a random free port)',

@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light" />
-    <title>KolorCode</title>
+    <title>KolorHarness</title>
     <link rel="icon" href="/logo.png" type="image/png" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -13,7 +13,7 @@
       <aside class="sidebar">
         <div class="brand">
           <img class="brand-mark" src="/logo.png" alt="" width="22" height="22" />
-          <span class="brand-name">KolorCode</span>
+          <span class="brand-name">KolorHarness</span>
         </div>
 
         <div class="workspace-panel">
@@ -73,7 +73,7 @@
               </div>
               <div id="command-menu" class="command-menu hidden" role="listbox" aria-label="指令补全"></div>
               <div class="composer-box">
-                <textarea id="input" rows="1" placeholder="给 KolorCode 发消息…"></textarea>
+                <textarea id="input" rows="1" placeholder="给 KolorHarness 发消息…"></textarea>
                 <button id="send" class="send-button" aria-label="发送">↑</button>
                 <button id="stop" class="send-button stop hidden" aria-label="停止">■</button>
               </div>
@@ -88,12 +88,12 @@
               <button id="skills-tab-plupins" class="skills-tab" role="tab" aria-selected="false" aria-controls="skills-pane-plupins" type="button">插件</button>
             </div>
             <div id="skills-pane-skills" role="tabpanel" aria-labelledby="skills-tab-skills">
-              <p class="page-lead">Agent 技能：用户技能在 <code id="skills-root">~/.kolorcode/agent/skills</code>，当前没有内置技能。</p>
+              <p class="page-lead">Agent 技能：用户技能在 <code id="skills-root">~/.kolorharness/agent/skills</code>，当前没有内置技能。</p>
               <div id="skills-list" class="list"></div>
               <pre id="skill-detail" class="skill-detail hidden"></pre>
             </div>
             <div id="skills-pane-plupins" role="tabpanel" aria-labelledby="skills-tab-plupins" class="hidden">
-              <p class="page-lead">服务端插件（plupin）：每个插件目录含 <code>plupin.mjs</code>，用户插件在 <code id="plupins-root">~/.kolorcode/plupins</code>，内置插件随程序一起提供。</p>
+              <p class="page-lead">服务端插件（plupin）：每个插件目录含 <code>plupin.mjs</code>，用户插件在 <code id="plupins-root">~/.kolorharness/plupins</code>，内置插件随程序一起提供。</p>
               <div id="plupins-list" class="list"></div>
             </div>
           </div>
@@ -164,7 +164,7 @@
       <div id="folder-error" class="folder-error"></div>
       <div class="dialog-row folder-footer">
         <button id="folder-choose" class="primary-button" type="button">选择此文件夹</button>
-        <span class="form-hint">会话数据将保存在所选目录的 <code>.kolorcode/chats.db</code>。</span>
+        <span class="form-hint">会话数据将保存在所选目录的 <code>.kolorharness/chats.db</code>。</span>
       </div>
     </dialog>
     <div id="plupin-settings-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="plupin-settings-title">

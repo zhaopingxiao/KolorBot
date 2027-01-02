@@ -1,15 +1,15 @@
-# kolorcode-agent-loop
+# kolorharness-agent-loop
 
-> 包目录仍是 `packages/kolorbot-agent-loop`；npm 包名为 `kolorcode-agent-loop`。活跃库模块；新核心仍在使用。
+> 包目录仍是 `packages/kolorbot-agent-loop`；npm 包名为 `kolorharness-agent-loop`。活跃库模块；新核心仍在使用。
 
-KolorCode 的智能体主循环：不依赖宿主框架的 Node.js 运行时，可单独作为库使用。当前 main（2026-12-19）已接入 OpenAI 兼容 Chat Completions 与 Anthropic Messages 两种线上协议。
+KolorHarness 的智能体主循环：不依赖宿主框架的 Node.js 运行时，可单独作为库使用。当前 main（2026-12-19）已接入 OpenAI 兼容 Chat Completions 与 Anthropic Messages 两种线上协议。
 
 - **模型客户端**：`OpenAiCompatibleClient` 与 `AnthropicClient`，手写 SSE 解析，支持 text / reasoning / tool-call 增量、usage、超时与 OpenAI 的非流式 JSON 兜底。常见厂商预设、模型发现、提供商存储与 active 选择在 `kolorbot-web`，不属于本包。
 - **工具调度**：有界并行池、`exclusive` 独占屏障、按模型顺序提交结果、取消时给未派发调用补 `tool/skipped`；未知工具、非法参数、异常、超时都变 `isError` 结果。
 - **内置 KolorFrame**：默认启用；文件读写、目录、bash、后台 bash、`skills`、`read_image` 共 8 个本地工具。
 - **可选 MCP 客户端**：stdio、Streamable HTTP、旧 SSE（`mcpServers`）；工具名 `mcp__<server>__<tool>`，只接 tools。**Web 应用没有接线 MCP；这是库能力。**
 - **完整事件流**：`turn/start`、`step/start`、`text/delta`、`reasoning/delta`、`assistant/message`、`tool/call`、`tool/result`、`tool/skipped`、`step/end`、`turn/end`、`agent/error`、`mcp/connected`、`mcp/error`。
-- **上下文校验**：`validateAgentContext`；会话只在内存中。工作区/会话持久化、手动 `/compact` 压缩与摘要由 `kolorcode-web` 负责。
+- **上下文校验**：`validateAgentContext`；会话只在内存中。工作区/会话持久化、手动 `/compact` 压缩与摘要由 `kolorharness-web` 负责。
 
 完整项目文档见根 [README.md](../../README.md) 与 [docs/CODER.md](../../docs/CODER.md)。
 
@@ -17,8 +17,8 @@ KolorCode 的智能体主循环：不依赖宿主框架的 Node.js 运行时，�
 
 ```bash
 pnpm install
-pnpm --filter kolorcode-agent-loop build
-pnpm --filter kolorcode-agent-loop test
+pnpm --filter kolorharness-agent-loop build
+pnpm --filter kolorharness-agent-loop test
 ```
 
 当前 **63 个测试**（12 个测试文件，全部离线）：主循环、SSE、OpenAI/Anthropic 客户端、并行/独占/取消/超时调度、上下文校验、Frame 8 工具（含 `allowedFiles` 精确白名单）、后台 bash、视觉附图请求/Anthropic image block 转换/拒图重试、真实 stdio/HTTP MCP 子进程端到端。
@@ -26,7 +26,7 @@ pnpm --filter kolorcode-agent-loop test
 ## 用法
 
 ```ts
-import { KolorAgent, defineTool } from 'kolorcode-agent-loop';
+import { KolorAgent, defineTool } from 'kolorharness-agent-loop';
 
 const agent = await KolorAgent.create({
   apiUrl: 'https://api.deepseek.com',
@@ -54,7 +54,7 @@ const agent = await KolorAgent.create(config, {
     skillsRoot: '...',
     extraSkillRoots: ['...'],
     // 可选：精确允许 read_file/write_file 访问的工作区外文件（Web 用来访问 AI.md）
-    allowedFiles: ['C:/Users/me/.kolorcode/agent/allowed.txt'],
+    allowedFiles: ['C:/Users/me/.kolorharness/agent/allowed.txt'],
   },
   // kolorFrame: false 可关闭全部本地工具
 });

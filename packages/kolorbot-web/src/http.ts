@@ -1,5 +1,5 @@
 ﻿import type { IncomingMessage, ServerResponse } from 'node:http';
-import { KolorStateError } from 'kolorcode-agent-loop';
+import { KolorStateError } from 'kolorharness-agent-loop';
 
 /** An expected API failure carrying its HTTP status. */
 export class HttpError extends Error {

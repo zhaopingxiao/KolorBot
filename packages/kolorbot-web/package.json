@@ -1,13 +1,13 @@
 {
-  "name": "kolorcode-web",
+  "name": "kolorharness-web",
   "version": "0.4.0",
-  "description": "KolorCode Web: workspace-scoped chats in <workspace>/.kolorcode/chats.db, manual /compact, scheduled triggers, skills, plupins, notifications and model providers.",
+  "description": "KolorHarness Web: workspace-scoped chats in <workspace>/.kolorharness/chats.db, manual /compact, scheduled triggers, skills, plupins, notifications and model providers.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
   "bin": {
-    "kolorcode-web": "./dist/src/bin.js"
+    "kolorharness-web": "./dist/src/bin.js"
   },
   "exports": {
     ".": {
@@ -31,8 +31,8 @@
     "start": "node dist/src/bin.js"
   },
   "dependencies": {
-    "kolorcode-agent-loop": "workspace:*",
-    "kolorcode-skills": "workspace:*"
+    "kolorharness-agent-loop": "workspace:*",
+    "kolorharness-skills": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",

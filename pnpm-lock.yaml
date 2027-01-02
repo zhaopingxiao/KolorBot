@@ -8,7 +8,7 @@ importers:
 
   .:
     dependencies:
-      kolorcode-agent-loop:
+      kolorharness-agent-loop:
         specifier: workspace:*
         version: link:packages/kolorbot-agent-loop
     devDependencies:
@@ -21,7 +21,7 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@4.6.7)
-      kolorcode-skills:
+      kolorharness-skills:
         specifier: workspace:*
         version: link:../kolorbot-skills
     devDependencies:
@@ -43,10 +43,10 @@ importers:
 
   packages/kolorbot-web:
     dependencies:
-      kolorcode-agent-loop:
+      kolorharness-agent-loop:
         specifier: workspace:*
         version: link:../kolorbot-agent-loop
-      kolorcode-skills:
+      kolorharness-skills:
         specifier: workspace:*
         version: link:../kolorbot-skills
     devDependencies:

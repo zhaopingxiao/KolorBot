@@ -4,8 +4,8 @@
   "compilerOptions": {
     "baseUrl": ".",
     "paths": {
-      "kolorcode-agent-loop": ["./packages/kolorbot-agent-loop/src/index.ts"],
-      "kolorcode-skills": ["./packages/kolorbot-skills/src/index.ts"]
+      "kolorharness-agent-loop": ["./packages/kolorbot-agent-loop/src/index.ts"],
+      "kolorharness-skills": ["./packages/kolorbot-skills/src/index.ts"]
     }
   }
 }

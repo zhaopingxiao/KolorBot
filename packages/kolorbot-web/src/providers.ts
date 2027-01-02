@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { KolorStateError, toChatCompletionsUrl } from 'kolorcode-agent-loop';
+import { KolorStateError, toChatCompletionsUrl } from 'kolorharness-agent-loop';
 import { resolveKolorHome } from './home.js';
 import {
   effectiveProtocol,
@@ -86,7 +86,7 @@ export interface DefaultModelConfig {
 }
 
 export interface ProviderStoreOptions {
-  /** Defaults to `~/.kolorcode/agent/providers.json`. */
+  /** Defaults to `~/.kolorharness/agent/providers.json`. */
   path?: string;
   /** Kolor home used when `path` is omitted. */
   home?: string;
@@ -126,7 +126,7 @@ const DEFAULT_MODELS_TIMEOUT_MS = 15_000;
 const EMPTY_FILE: ProviderFile = { version: FILE_VERSION, active: null, providers: [] };
 
 /**
- * Providers and their models, persisted as `~/.kolorcode/agent/providers.json`.
+ * Providers and their models, persisted as `~/.kolorharness/agent/providers.json`.
  *
  * This is the only file that stores API keys, because a provider added in the
  * web UI has to survive a restart. The file is written atomically with owner

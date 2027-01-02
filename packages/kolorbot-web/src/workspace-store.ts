@@ -12,9 +12,9 @@ import {
 } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { AgentMessage } from 'kolorcode-agent-loop';
+import type { AgentMessage } from 'kolorharness-agent-loop';
 
-/** A directory the user registered as a KolorCode workspace. */
+/** A directory the user registered as a KolorHarness workspace. */
 export interface WorkspaceInfo {
   id: string;
   name: string;
@@ -45,22 +45,23 @@ export interface StoredChatMessage {
   createdAt: string;
 }
 
-/** `<workspace>/.kolorcode/chats.db` — all chats of one workspace live here. */
+/** `<workspace>/.kolorharness/chats.db` — all chats of one workspace live here. */
 export function workspaceDbPath(workspace: string): string {
-  return join(workspace, '.kolorcode', 'chats.db');
+  return join(workspace, '.kolorharness', 'chats.db');
 }
 
 /**
- * Move the previous `.kolorcore/chats.db` (KolorCore) or the older
- * `.kolorbot/chats.db` into `.kolorcode` once, so renaming the product never
- * hides existing chats. If the new directory already exists, database and
- * plugin files are copied without overwriting anything.
+ * Move the previous `.kolorcode/chats.db` (KolorCode), `.kolorcore/chats.db`
+ * (KolorCore) or the older `.kolorbot/chats.db` into `.kolorharness` once, so
+ * renaming the product never hides existing chats. If the new directory
+ * already exists, database and plugin files are copied without overwriting
+ * anything.
  */
 export function migrateLegacyWorkspaceData(workspace: string): void {
-  const currentDir = join(workspace, '.kolorcode');
+  const currentDir = join(workspace, '.kolorharness');
   const currentDb = join(currentDir, 'chats.db');
   if (existsSync(currentDb)) return;
-  for (const legacyName of ['.kolorcore', '.kolorbot']) {
+  for (const legacyName of ['.kolorcode', '.kolorcore', '.kolorbot']) {
     const legacyDir = join(workspace, legacyName);
     const legacyDb = join(legacyDir, 'chats.db');
     if (!existsSync(legacyDb)) continue;
@@ -94,7 +95,7 @@ export function migrateLegacyWorkspaceData(workspace: string): void {
 }
 
 /**
- * Registry of user-selected workspaces. It lives under KolorCode's home
+ * Registry of user-selected workspaces. It lives under KolorHarness's home
  * directory, never inside a workspace. Deleting a registration never deletes
  * the directory or its `.kolorbot` data.
  */

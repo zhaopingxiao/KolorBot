@@ -7,15 +7,15 @@ import { resolveCoreConfig } from '../src/core-config.js';
 import { resolveKolorHome } from '../src/home.js';
 import { migrateLegacyWorkspaceData, workspaceDbPath } from '../src/workspace-store.js';
 
-test('default home migrates .kolorcore and .kolorbot to .kolorcode', () => {
-  for (const legacyName of ['.kolorcore', '.kolorbot']) {
-    const home = mkdtempSync(join(tmpdir(), 'kolorcode-home-migration-'));
+test('default home migrates .kolorcode, .kolorcore and .kolorbot to .kolorharness', () => {
+  for (const legacyName of ['.kolorcode', '.kolorcore', '.kolorbot']) {
+    const home = mkdtempSync(join(tmpdir(), 'kolorharness-home-migration-'));
     try {
       const legacy = join(home, legacyName);
       mkdirSync(legacy, { recursive: true });
       writeFileSync(join(legacy, 'providers.json'), '{"version":1}', 'utf8');
       const resolved = resolveKolorHome({}, home);
-      assert.equal(resolved, join(home, '.kolorcode'));
+      assert.equal(resolved, join(home, '.kolorharness'));
       assert.equal(readFileSync(join(resolved, 'providers.json'), 'utf8'), '{"version":1}');
       assert.equal(existsSync(legacy), false);
     } finally {
@@ -24,13 +24,21 @@ test('default home migrates .kolorcore and .kolorbot to .kolorcode', () => {
   }
 });
 
-test('KOLORCODE_HOME wins while KOLORCORE_HOME and KOLOR_HOME stay compatible', () => {
-  const home = mkdtempSync(join(tmpdir(), 'kolorcode-home-env-'));
+test('KOLORHARNESS_HOME wins while KOLORCODE_HOME, KOLORCORE_HOME and KOLOR_HOME stay compatible', () => {
+  const home = mkdtempSync(join(tmpdir(), 'kolorharness-home-env-'));
   try {
     const current = join(home, 'current');
+    const code = join(home, 'code');
     const core = join(home, 'core');
     const old = join(home, 'old');
-    assert.equal(resolveKolorHome({ KOLORCODE_HOME: current, KOLORCORE_HOME: core }, home), current);
+    assert.equal(
+      resolveKolorHome(
+        { KOLORHARNESS_HOME: current, KOLORCODE_HOME: code, KOLORCORE_HOME: core },
+        home,
+      ),
+      current,
+    );
+    assert.equal(resolveKolorHome({ KOLORCODE_HOME: code, KOLORCORE_HOME: core }, home), code);
     assert.equal(resolveKolorHome({ KOLORCORE_HOME: core, KOLOR_HOME: old }, home), core);
     assert.equal(resolveKolorHome({ KOLOR_HOME: old }, home), old);
   } finally {
@@ -38,11 +46,11 @@ test('KOLORCODE_HOME wins while KOLORCORE_HOME and KOLOR_HOME stay compatible', 
   }
 });
 
-test('workspace migration merges legacy db and plugin data into an existing .kolorcode', () => {
-  const workspace = mkdtempSync(join(tmpdir(), 'kolorcode-workspace-migration-'));
+test('workspace migration merges legacy db and plugin data into an existing .kolorharness', () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'kolorharness-workspace-migration-'));
   try {
-    const legacyDir = join(workspace, '.kolorcore');
-    const currentDir = join(workspace, '.kolorcode');
+    const legacyDir = join(workspace, '.kolorcode');
+    const currentDir = join(workspace, '.kolorharness');
     mkdirSync(join(legacyDir, 'plupins', 'notifications'), { recursive: true });
     mkdirSync(currentDir, { recursive: true });
     writeFileSync(join(legacyDir, 'chats.db'), 'legacy-db', 'utf8');
@@ -63,9 +71,9 @@ test('workspace migration merges legacy db and plugin data into an existing .kol
 });
 
 test('built-in environment is envir with only the three built-in plupins and no built-in skill', () => {
-  const home = mkdtempSync(join(tmpdir(), 'kolorcode-builtin-env-'));
+  const home = mkdtempSync(join(tmpdir(), 'kolorharness-builtin-env-'));
   try {
-    const config = resolveCoreConfig({}, { KOLORCODE_HOME: home });
+    const config = resolveCoreConfig({}, { KOLORHARNESS_HOME: home });
     assert.equal(basename(config.builtinPlupinsDir), 'plupins');
     assert.equal(basename(dirname(config.builtinPlupinsDir)), 'envir');
     assert.deepEqual(readdirSync(config.builtinPlupinsDir).sort(), [

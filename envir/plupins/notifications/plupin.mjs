@@ -8,7 +8,7 @@ export const description = '工作区通知收件箱：通过 API 提供侧边�
 let inboxRoot = '';
 
 function inboxPath(workspace) {
-  return join(workspace.path, '.kolorcode', 'plupins', inboxRoot, 'notifications.json');
+  return join(workspace.path, '.kolorharness', 'plupins', inboxRoot, 'notifications.json');
 }
 
 function readInbox(workspace) {

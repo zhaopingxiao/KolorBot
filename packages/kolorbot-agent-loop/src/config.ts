@@ -102,7 +102,7 @@ export interface ResolvedKolorConfig extends Required<Omit<KolorConfig, 'mcpServ
 }
 
 export const DEFAULT_SYSTEM_PROMPT = [
-  'You are KolorCode, a helpful agent running in a Node.js process.',
+  'You are KolorHarness, a helpful agent running in a Node.js process.',
   'You can call the provided tools to read data and act on the world.',
   'Call a tool when it is needed, use its result, and only then answer.',
   'If a tool fails, say what failed instead of inventing the result.',

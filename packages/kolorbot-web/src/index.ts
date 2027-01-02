@@ -1,6 +1,6 @@
-export { createKolorCodeServer } from './core-server.js';
+export { createKolorHarnessServer } from './core-server.js';
 export { runCli } from './main.js';
-export type { KolorCodeOptions, KolorCodeServer } from './core-server.js';
+export type { KolorHarnessOptions, KolorHarnessServer } from './core-server.js';
 export { resolveCoreConfig } from './core-config.js';
 export type { CoreConfig, CoreConfigOverrides } from './core-config.js';
 export { resolveKolorHome } from './home.js';

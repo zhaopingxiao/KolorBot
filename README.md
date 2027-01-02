@@ -1,10 +1,10 @@
-# KolorCode
+# KolorHarness
 
-KolorCode（前名 KolorCore）是一个本地运行的个人 Agent 工作台：把本机目录登记为**工作区**，在每个工作区里创建互不干扰的**会话**。会话中的 Agent 可以读写文件、运行 bash、管理定时任务，并通过**技能**与**插件（plupin）**扩展能力；模型由全局的模型提供商配置决定。
+KolorHarness（前名 KolorCode，更早名 KolorCore）是一个本地运行的个人 Agent 工作台：把本机目录登记为**工作区**，在每个工作区里创建互不干扰的**会话**。会话中的 Agent 可以读写文件、运行 bash、管理定时任务，并通过**技能**与**插件（plupin）**扩展能力；模型由全局的模型提供商配置决定。
 
-当前版本为 **0.4.0**，运行时要求 **Node.js >= 22.5**，包管理使用 **pnpm 10**。活跃工作区包为 `kolorcode-web`、`kolorcode-agent-loop`、`kolorcode-skills`（源码目录仍叫 `packages/kolorbot-*`）；默认全局数据目录为 `~/.kolorcode`，可用 `KOLORCODE_HOME` 覆盖。
+当前版本为 **0.4.0**，运行时要求 **Node.js >= 22.5**，包管理使用 **pnpm 10**。活跃工作区包为 `kolorharness-web`、`kolorharness-agent-loop`、`kolorharness-skills`（源码目录仍叫 `packages/kolorbot-*`）；默认全局数据目录为 `~/.kolorharness`，可用 `KOLORHARNESS_HOME` 覆盖。
 
-> KolorCode 默认是本地单用户服务，Web 与插件路由没有身份认证；只应在可信环境中使用。本 README 只做概念导读，**实现逻辑、完整 API 与插件开发方法见 [docs/CODER.md](docs/CODER.md)**。
+> KolorHarness 默认是本地单用户服务，Web 与插件路由没有身份认证；只应在可信环境中使用。本 README 只做概念导读，**实现逻辑、完整 API 与插件开发方法见 [docs/CODER.md](docs/CODER.md)**。
 
 ## 快速开始
 
@@ -29,14 +29,14 @@ pnpm web -- --host 127.0.0.1 --port 3399
 2. 在左下角齿轮 → **模型** 添加模型提供商并选择模型；或通过环境变量提供回退模型（`KOLOR_API_URL`、`KOLOR_API_MODEL`、`KOLOR_API_KEY`，也接受 `DEEPSEEK_API_KEY`）。
 3. 新建一个会话并发送消息。会话里的文件与 bash 工具以当前工作区目录为根。
 
-全局数据默认放在 `~/.kolorcode`（`KOLORCODE_HOME` 可覆盖；旧 `KOLORCORE_HOME` / `KOLOR_HOME` 仍兼容；首次默认启动会迁移旧 `~/.kolorcore` 或更早的 `~/.kolorbot`）：
+全局数据默认放在 `~/.kolorharness`（`KOLORHARNESS_HOME` 可覆盖；旧 `KOLORCODE_HOME` / `KOLORCORE_HOME` / `KOLOR_HOME` 仍兼容；首次默认启动会迁移旧 `~/.kolorcode`、更早的 `~/.kolorcore` 或 `~/.kolorbot`）：
 
 | 路径 | 内容 |
 | --- | --- |
-| `~/.kolorcode/workspaces.json` | 已登记的工作区 |
-| `~/.kolorcode/agent/providers.json` | 模型提供商与当前选择 |
-| `~/.kolorcode/agent/skills/` | 用户技能 |
-| `~/.kolorcode/plupins/` | 用户插件 |
+| `~/.kolorharness/workspaces.json` | 已登记的工作区 |
+| `~/.kolorharness/agent/providers.json` | 模型提供商与当前选择 |
+| `~/.kolorharness/agent/skills/` | 用户技能 |
+| `~/.kolorharness/plupins/` | 用户插件 |
 
 其他常用命令：
 
@@ -46,7 +46,7 @@ pnpm web -- --host 127.0.0.1 --port 3399
 | `pnpm test` | 运行全部测试 |
 | `pnpm build` | 构建全部活跃包到 `dist/` |
 | `pnpm web:dist` | 构建后用编译产物启动 Web |
-| `pnpm demo` / `pnpm demo:quickstart` | 独立的 `kolorcode-agent-loop` 示例 |
+| `pnpm demo` / `pnpm demo:quickstart` | 独立的 `kolorharness-agent-loop` 示例 |
 
 完整环境变量、测试覆盖与配置说明见 [docs/CODER.md](docs/CODER.md)。
 
@@ -54,11 +54,11 @@ pnpm web -- --host 127.0.0.1 --port 3399
 
 ### 工作区（Workspace）
 
-- 工作区是你登记在 KolorCode 里的本机目录；**没有默认工作区**。可通过侧栏的 **＋ 添加** 用文件夹选择器登记，也可以调用工作区 API。
-- 登记信息保存在 `~/.kolorcode/workspaces.json`，只包含目录路径、昵称和时间等元数据；不会移动或复制目录。同一目录（解析真实路径、Windows 下忽略大小写）重复登记会返回原工作区。
+- 工作区是你登记在 KolorHarness 里的本机目录；**没有默认工作区**。可通过侧栏的 **＋ 添加** 用文件夹选择器登记，也可以调用工作区 API。
+- 登记信息保存在 `~/.kolorharness/workspaces.json`，只包含目录路径、昵称和时间等元数据；不会移动或复制目录。同一目录（解析真实路径、Windows 下忽略大小写）重复登记会返回原工作区。
 - 工作区根目录就是 Agent 的文件与 bash 工具边界：`read_file`、`write_file`、`list_files`、`bash` 等工具都在当前工作区里工作。
-- 工作区可以**改昵称**或**删除工作区**。删除只取消登记，不删除目录和其中的数据；工作区里的会话与消息保存在 `<workspace>/.kolorcode/chats.db`。
-- 旧版工作区的 `.kolorcore/chats.db` 或更早的 `.kolorbot/chats.db` 会在首次打开时迁移到 `.kolorcode/chats.db`（插件数据一并保留）。
+- 工作区可以**改昵称**或**删除工作区**。删除只取消登记，不删除目录和其中的数据；工作区里的会话与消息保存在 `<workspace>/.kolorharness/chats.db`。
+- 旧版工作区的 `.kolorcode/chats.db`、更早的 `.kolorcore/chats.db` 或 `.kolorbot/chats.db` 会在首次打开时迁移到 `.kolorharness/chats.db`（插件数据一并保留）。
 
 ### 会话（Chat）
 
@@ -69,7 +69,7 @@ pnpm web -- --host 127.0.0.1 --port 3399
 - 会话支持运行中的实时输出（SSE）、取消、断线后重放当前运行事件；**每个会话同时只运行一轮**，不同会话可以并行。
 - 输入 **`/compact`** 会手动压缩当前会话：隔离的无工具模型把旧摘要与新增消息合并为累计摘要，更新压缩边界；原始消息仍保留在数据库里供审计，但不再发送给模型。**`/clear` 已移除**，不会自动逐轮压缩。
 
-会话数据表：`chats`（含手动压缩摘要与边界）、`chat_messages`。内置定时插件把任务保存在 `<workspace>/.kolorcode/plupins/schedule/schedules.db`（首次启动会从旧 `chats.db` 的 `scheduled_tasks` 表迁移一次）；内置通知插件的收件箱保存在 `<workspace>/.kolorcode/plupins/notifications/notifications.json`。
+会话数据表：`chats`（含手动压缩摘要与边界）、`chat_messages`。内置定时插件把任务保存在 `<workspace>/.kolorharness/plupins/schedule/schedules.db`（首次启动会从旧 `chats.db` 的 `scheduled_tasks` 表迁移一次）；内置通知插件的收件箱保存在 `<workspace>/.kolorharness/plupins/notifications/notifications.json`。
 
 ### 主要组成
 
@@ -88,7 +88,7 @@ pnpm web -- --host 127.0.0.1 --port 3399
 
 ### 技能（Skill）
 
-- **技能是说明文档**，不是可执行插件：用户技能放在 `~/.kolorcode/agent/skills/<id>/SKILL.md`；内置环境为仓库 `envir/`，其中 `envir/skills/` 是预留的内置技能根（当前没有内置技能）。技能目录名是 id，同 id 时用户技能覆盖内置技能。
+- **技能是说明文档**，不是可执行插件：用户技能放在 `~/.kolorharness/agent/skills/<id>/SKILL.md`；内置环境为仓库 `envir/`，其中 `envir/skills/` 是预留的内置技能根（当前没有内置技能）。技能目录名是 id，同 id 时用户技能覆盖内置技能。
 - `SKILL.md` 使用 Claude Skills 风格的 frontmatter（至少包含 `name` 和 `description`），正文是给 Agent 的完整说明；可以有参考文件、脚本等辅助文件。支持 YAML 子集：顶层标量、引号简单转义、`|` / `>` 块和缩进续行。
 - 技能列表会以 `<system-skills>` 注入会话上下文（每轮有效，不写入数据库），Agent 还可通过内置 `skills` 工具按 id 读取完整 `SKILL.md` 和文件列表。默认没有内置 PDF 等知识包；当前也没有任何内置技能，BrowserUse 只以内置插件形式提供。
 - **技能不再包含 do 能力**：旧技能目录下的 `do.mjs` 会被忽略，不会出现在 `/api/skills`，也不会被工具加载。技能可以有可选的 `code/index.js` 浏览器 UI 扩展（由 Web 的 `/api/skill-code` 读取，仍属于技能体系）。
@@ -96,7 +96,7 @@ pnpm web -- --host 127.0.0.1 --port 3399
 
 ### 插件（plupin）
 
-- 服务器端插件叫 **plupin**（原来的 do 的替代者），它和技能完全独立：用户插件在 `~/.kolorcode/plupins/<id>/plupin.mjs`，内置插件在 `envir/plupins/<id>/plupin.mjs`；同 id 时用户插件覆盖内置插件。技能目录不会被扫描为插件。
+- 服务器端插件叫 **plupin**（原来的 do 的替代者），它和技能完全独立：用户插件在 `~/.kolorharness/plupins/<id>/plupin.mjs`，内置插件在 `envir/plupins/<id>/plupin.mjs`；同 id 时用户插件覆盖内置插件。技能目录不会被扫描为插件。
 - 每个插件目录是一个受信任的 Node.js 模块，可导出 `name`、`description` 和 `activate(api)`；也可以导出 `commands` map 或 default 导入函数。`api` 可以：
   - 用 `command` / `registerCommand` 注册命令，自动获得 `<id>_plupin({command,args})` 工具；
   - 用 `tool` / `registerTool` 注册原生命名的工具（例如通知插件的 `send_notification`，BrowserUse 使用命令型 `browseruse_plupin`）；

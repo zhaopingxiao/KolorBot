@@ -1,7 +1,7 @@
 {
-  "name": "kolorcode-agent-loop",
+  "name": "kolorharness-agent-loop",
   "version": "0.4.0",
-  "description": "KolorCode's agent loop: OpenAI-compatible and Anthropic model clients with tool scheduling, KolorFrame local tools and optional MCP support.",
+  "description": "KolorHarness's agent loop: OpenAI-compatible and Anthropic model clients with tool scheduling, KolorFrame local tools and optional MCP support.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/src/index.js",
@@ -29,7 +29,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "kolorcode-skills": "workspace:*"
+    "kolorharness-skills": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",

@@ -6,9 +6,9 @@ import test from 'node:test';
 import { ScheduleStore } from '../schedule-store.mjs';
 
 test('legacy chats.db scheduled_tasks migrate once into the plugin database', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'kolorcode-schedule-migration-'));
+  const dir = mkdtempSync(join(tmpdir(), 'kolorharness-schedule-migration-'));
   try {
-    const legacyPath = join(dir, '.kolorcode', 'chats.db');
+    const legacyPath = join(dir, '.kolorharness', 'chats.db');
     const legacy = new ScheduleStore(legacyPath);
     const task = legacy.create({
       chatId: 'chat_old',
@@ -19,7 +19,7 @@ test('legacy chats.db scheduled_tasks migrate once into the plugin database', ()
     });
     legacy.close();
 
-    const pluginPath = join(dir, '.kolorcode', 'plupins', 'schedule', 'schedules.db');
+    const pluginPath = join(dir, '.kolorharness', 'plupins', 'schedule', 'schedules.db');
     const store = new ScheduleStore(pluginPath);
     assert.equal(store.importLegacyFrom(legacyPath), 1);
     assert.equal(store.task(task.id)?.chatId, 'chat_old');

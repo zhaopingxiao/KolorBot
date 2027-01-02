@@ -1,27 +1,29 @@
-/* KolorCode web client: vanilla ES module, no build step. */
+/* KolorHarness web client: vanilla ES module, no build step. */
 
 const $ = (selector) => document.querySelector(selector);
 
-function legacyStorageKey(key) {
-  return key.startsWith('kolorcode.') ? `kolocore.${key.slice('kolorcode.'.length)}` : null;
+function legacyStorageKeys(key) {
+  if (!key.startsWith('kolorharness.')) return [];
+  const suffix = key.slice('kolorharness.'.length);
+  return [`kolorcode.${suffix}`, `kolocore.${suffix}`];
 }
 
 function readStoredValue(key) {
   const current = localStorage.getItem(key);
   if (current !== null) return current;
-  const legacyKey = legacyStorageKey(key);
-  if (legacyKey === null) return null;
-  const legacy = localStorage.getItem(legacyKey);
-  if (legacy === null) return null;
-  localStorage.setItem(key, legacy);
-  localStorage.removeItem(legacyKey);
-  return legacy;
+  for (const legacyKey of legacyStorageKeys(key)) {
+    const legacy = localStorage.getItem(legacyKey);
+    if (legacy === null) continue;
+    localStorage.setItem(key, legacy);
+    localStorage.removeItem(legacyKey);
+    return legacy;
+  }
+  return null;
 }
 
 function removeStoredValue(key) {
   localStorage.removeItem(key);
-  const legacyKey = legacyStorageKey(key);
-  if (legacyKey !== null) localStorage.removeItem(legacyKey);
+  for (const legacyKey of legacyStorageKeys(key)) localStorage.removeItem(legacyKey);
 }
 
 const state = {
@@ -342,7 +344,7 @@ function activeWorkspace() {
 function setComposerEnabled(enabled) {
   const input = $('#input');
   input.disabled = !enabled;
-  input.placeholder = enabled ? '给 KolorCode 发消息…' : '先添加工作区并新建会话';
+  input.placeholder = enabled ? '给 KolorHarness 发消息…' : '先添加工作区并新建会话';
   $('#send').disabled = !enabled;
 }
 
@@ -477,7 +479,7 @@ async function deleteWorkspacePrompt() {
   if (!workspace) return;
   if (
     !window.confirm(
-      `从 KolorCode 删除工作区「${workspace.name}」？\n不会删除目录，也不会删除其中的 .kolorcode 会话数据。`,
+      `从 KolorHarness 删除工作区「${workspace.name}」？\n不会删除目录，也不会删除其中的 .kolorharness 会话数据。`,
     )
   ) {
     return;
@@ -487,7 +489,7 @@ async function deleteWorkspacePrompt() {
     clearPendingTurn();
     state.queued = null;
     await api(`/api/workspaces/${encodeURIComponent(workspace.id)}`, { method: 'DELETE' });
-    removeStoredValue(`kolorcode.chat.${workspace.id}`);
+    removeStoredValue(`kolorharness.chat.${workspace.id}`);
     state.workspaceId = null;
     state.chatId = null;
     state.conversationSignature = '';
@@ -519,7 +521,7 @@ async function loadWorkspaces() {
     data = { workspaces: [] };
   }
   state.workspaces = data?.workspaces ?? [];
-  const saved = readStoredValue('kolorcode.workspace') ?? '';
+  const saved = readStoredValue('kolorharness.workspace') ?? '';
   state.workspaceId = state.workspaces.some((workspace) => workspace.id === saved)
     ? saved
     : (state.workspaces[0]?.id ?? null);
@@ -537,7 +539,7 @@ async function createWorkspace(path) {
     });
     const id = data?.workspace?.id;
     if (!id) return false;
-    localStorage.setItem('kolorcode.workspace', id);
+    localStorage.setItem('kolorharness.workspace', id);
     await loadWorkspaces();
     await selectWorkspace(id);
     toast('工作区已添加');
@@ -554,7 +556,7 @@ async function selectWorkspace(id) {
   state.workspaceId = id;
   state.chatId = null;
   state.conversationSignature = '';
-  localStorage.setItem('kolorcode.workspace', id);
+  localStorage.setItem('kolorharness.workspace', id);
   renderWorkspaceSelect();
   await loadChats(false);
   await loadConversation();
@@ -638,14 +640,14 @@ async function loadChats(autoSelect) {
   }
   const data = await api(`/api/workspaces/${encodeURIComponent(state.workspaceId)}/chats`);
   state.chats = data?.chats ?? [];
-  const saved = readStoredValue(`kolorcode.chat.${state.workspaceId}`) ?? '';
+  const saved = readStoredValue(`kolorharness.chat.${state.workspaceId}`) ?? '';
   if (state.chatId && !state.chats.some((chat) => chat.id === state.chatId)) state.chatId = null;
   if (!state.chatId) {
     state.chatId = state.chats.some((chat) => chat.id === saved)
       ? saved
       : (state.chats[0]?.id ?? null);
   }
-  if (state.chatId) localStorage.setItem(`kolorcode.chat.${state.workspaceId}`, state.chatId);
+  if (state.chatId) localStorage.setItem(`kolorharness.chat.${state.workspaceId}`, state.chatId);
   renderChatList();
   if (state.chatId && state.chats.find((chat) => chat.id === state.chatId)?.running) {
     state.runningIds.add(state.chatId);
@@ -666,7 +668,7 @@ async function newChat() {
     if (!chat) return;
     detachRun();
     state.chatId = chat.id;
-    localStorage.setItem(`kolorcode.chat.${state.workspaceId}`, chat.id);
+    localStorage.setItem(`kolorharness.chat.${state.workspaceId}`, chat.id);
     await loadChats(true);
     await loadConversation();
     showPage('chat');
@@ -691,7 +693,7 @@ async function selectChat(id) {
   state.chatId = id;
   state.conversationSignature = '';
   state.queued = null;
-  localStorage.setItem(`kolorcode.chat.${state.workspaceId}`, id);
+  localStorage.setItem(`kolorharness.chat.${state.workspaceId}`, id);
   renderChatList();
   await loadConversation();
   showPage('chat');
@@ -2315,7 +2317,7 @@ async function loadPlupins() {
   const plupins = data?.plupins ?? [];
   if (plupins.length === 0) {
     list.appendChild(
-      el('p', 'topic-empty', `还没有插件。把插件目录放进 ${data?.root ?? '~/.kolorcode/plupins'}，每个目录包含 plupin.mjs。`),
+      el('p', 'topic-empty', `还没有插件。把插件目录放进 ${data?.root ?? '~/.kolorharness/plupins'}，每个目录包含 plupin.mjs。`),
     );
     return;
   }
@@ -3021,7 +3023,7 @@ function closePluginPage(restoreHash = true) {
  * Open a full-screen page from a skill plugin.
  *
  * The page gets its own URL hash, so browser Back closes it and returns to the
- * previous KolorCode page. Render into `root`; everything is plain DOM.
+ * previous KolorHarness page. Render into `root`; everything is plain DOM.
  */
 function openPluginPage(options = {}) {
   closePluginPage(false);
@@ -3163,7 +3165,7 @@ async function loadSkillCode() {
       const module = await import(`${skill.url}${skill.url.includes('?') ? '&' : '?'}v=${Date.now()}`);
       const activate = module.default ?? module.activate;
       if (typeof activate === 'function') {
-        await activate(window.KolorCode);
+        await activate(window.KolorHarness);
       }
     } catch (error) {
       console.error(`skill code "${skill.id}" failed to load`, error);
@@ -3171,7 +3173,7 @@ async function loadSkillCode() {
   }
 }
 
-const KolorCode = Object.freeze({
+const KolorHarness = Object.freeze({
   version: '1.0',
   /** Full conversation object with its stored messages. */
   async getConversation() {
@@ -3233,9 +3235,10 @@ const KolorCode = Object.freeze({
 });
 
 // Keep old global names as aliases so existing skill code plugins keep working.
-window.KolorCode = KolorCode;
-window.KolorCore = KolorCode;
-window.KolorBot = KolorCode;
+window.KolorHarness = KolorHarness;
+window.KolorCode = KolorHarness;
+window.KolorCore = KolorHarness;
+window.KolorBot = KolorHarness;
 addPluginStyle(pluginBaseStyle);
 
 async function init() {

@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { ToolDefinition } from 'kolorcode-agent-loop';
+import type { ToolDefinition } from 'kolorharness-agent-loop';
 
 export type PlupinSource = 'user' | 'builtin';
 

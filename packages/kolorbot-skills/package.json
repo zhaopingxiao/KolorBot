@@ -1,7 +1,7 @@
 {
-  "name": "kolorcode-skills",
+  "name": "kolorharness-skills",
   "version": "0.4.0",
-  "description": "KolorCode skill discovery: Claude-standard SKILL.md roots, browser code entries and stable signatures.",
+  "description": "KolorHarness skill discovery: Claude-standard SKILL.md roots, browser code entries and stable signatures.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/src/index.js",
